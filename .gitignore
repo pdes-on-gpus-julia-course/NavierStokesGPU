@@ -7,3 +7,4 @@
 *.swo
 Manifest.toml
 *.jld2
+out/
