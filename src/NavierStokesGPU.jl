@@ -95,10 +95,20 @@ include("visualization.jl")
         Δtf = sqrt(min(dx, dy) / f) / 2.1
         Δt  = min(Δta, Δtd, Δtf)
         # velocity diffusion step
+        # perform 𝑽* = 𝑽_n + Δ𝑡*𝜂*Δ𝑽_𝑛
         set_ghost_cells!(Vxe, Vye, Vx, Vy)
-        # hint: explicit Euler step of the viscous term, use the extended arrays Vxe, Vye for the neighbours
-        # @. Vx += ...
-        # @. Vy[:, 2:end-1] += ...
+
+        # explicit Euler step of the viscous term, use the extended arrays Vxe, Vye for the neighbours
+        @. Vx += Δt * η * (
+            (Vxe[3:end, 2:end-1] - 2 * Vxe[2:end-1, 2:end-1] + Vxe[1:end-2, 2:end-1]) / dx^2 +
+            (Vxe[2:end-1, 3:end] - 2 * Vxe[2:end-1, 2:end-1] + Vxe[2:end-1, 1:end-2]) / dy^2
+        )
+
+        @. Vy[:, 2:end-1] += Δt * η * (
+            (Vye[3:end, 2:end-1] - 2 * Vye[2:end-1, 2:end-1] + Vye[1:end-2, 2:end-1]) / dx^2 +
+            (Vye[2:end-1, 3:end] - 2 * Vye[2:end-1, 2:end-1] + Vye[2:end-1, 1:end-2]) / dy^2
+        )
+        
         # velocity advection, first order upwind
         set_ghost_cells!(Vxe, Vye, Vx, Vy)
         @. Vyx = 0.25 * (Vye[1:end-1, 1:end-1] + Vye[2:end, 1:end-1] + Vye[1:end-1, 2:end] + Vye[2:end, 2:end])
