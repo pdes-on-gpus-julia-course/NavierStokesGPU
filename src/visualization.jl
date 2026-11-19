@@ -3,7 +3,7 @@ function init_viz(xc, yc, xv, yv, Vc, Ωz, P, xi, yi, ri)
     ax  = (Axis(fig[1, 1][1, 1]; aspect=DataAspect(), title="|V|"),
            Axis(fig[2, 1][1, 1]; aspect=DataAspect(), title="Ωz"),
            Axis(fig[3, 1][1, 1]; aspect=DataAspect(), title="P"))
-    plt = (heatmap!(ax[1], xc, yc, Vc; colormap=:turbo, colorrange=(0.0, 10.0)),
+    plt = (heatmap!(ax[1], xc, yc, Vc; colormap=:turbo),
            heatmap!(ax[2], xv[2:end-1], yv[2:end-1], Ωz; colormap=:vik, colorrange=(-10, 10)),
            heatmap!(ax[3], xc, yc, P; colormap=:roma))
     for i in 1:3
@@ -25,7 +25,7 @@ end
     return nothing
 end
 
-function save_viz(anim, filename="out/navier_stokes_2d.mp4")
+function save_viz(anim; filename="out/navier_stokes_2d.mp4")
     dir = dirname(filename)
     if !isempty(dir)
         mkpath(dir)
