@@ -1,0 +1,9 @@
+# Temporary and backup files
+*~
+#*#
+.#*
+*#
+*.swp
+*.swo
+Manifest.toml
+*.jld2
