@@ -1,3 +1,5 @@
+module NavierStokesGPU
+
 using CairoMakie
 using Printf
 using LinearAlgebra
@@ -178,4 +180,4 @@ using LinearAlgebra
     return
 end
 
-navier_stokes_2d()
+end # module NavierStokesGPU
