@@ -103,78 +103,80 @@ function advect_velocities!(Vx, Vy, Vxe, Vye, Vyx, Vxy, Δt, dx, dy)
 end
 
 
-# Locally calculate pressure, update fluid fluxes, then update pressure
+# Locally calculate pressure, update fluid fluxes, then update pressure and residual
+# Inline functions are used here to match the intuitive flux formulation,
+# but fluxes do not have to be physically allocated and do not correspond to
+# memory accesses.
 @inline function flux_1d(ω, V, P_prev, P_curr, Δt, _d)
     return ω * (V - Δt * (P_curr - P_prev) * _d)
 end
 
-@parallel_indices (ix, iy) function step_interior!(
-    P_new, P, DP, qx, qy, ωx, ωy, Vx, Vy, α, Δt, _dx, _dy
+# locally compute the new pressure
+@inline function p_new(P, α, DP, ix, iy)
+    return P[ix, iy] - α * DP[ix, iy]
+end
+
+# fuses the calculated of pressure, fluxes and the residue
+@inline function fused_residue(
+    P, P_new, DP, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, ix, iy
 )
-    p_curr = P[ix, iy] - α * DP[ix, iy]
-    p_left = P[ix - 1, iy] - α * DP[ix - 1, iy]
-    p_bot = P[ix, iy - 1] - α * DP[ix, iy - 1]
+    nx, ny = size(P)
+    p_center = p_new(P, α, DP, ix, iy)
 
-    P_new[ix, iy] = p_curr
-    qx[ix, iy]    = flux_1d(ωx[ix, iy], Vx[ix, iy], p_left, p_curr, Δt, _dx)
-    qy[ix, iy]    = flux_1d(ωy[ix, iy], Vy[ix, iy], p_bot, p_curr, Δt, _dy)
-    return nothing
+    # Write update pressure value at the index where centred
+    P_new[ix, iy] = p_center
+
+    qx_0 = if ix == 1
+        flux_1d(ωx[1, iy], Vx[1, iy], Pin, p_center, Δt, _dx_half) # Pressure forced by boundary condition
+    else
+        p_left = p_new(P, α, DP, ix - 1, iy)
+        flux_1d(ωx[ix, iy], Vx[ix, iy], p_left, p_center, Δt, _dx)
+    end
+
+    qx_1 = if ix == nx
+        flux_1d(ωx[nx + 1, iy], Vx[nx + 1, iy], p_center, Pout, Δt, _dx_half)  # Pressure forced by boundary condition
+    else
+        p_right = p_new(P, α, DP, ix + 1, iy)
+        flux_1d(ωx[ix + 1, iy], Vx[ix + 1, iy], p_center, p_right, Δt, _dx)
+    end
+
+    qy_0 = if iy == 1
+        0.0 # no flux through wall
+    else
+        p_bot = p_new(P, α, DP, ix, iy - 1)
+        flux_1d(ωy[ix, iy], Vy[ix, iy], p_bot, p_center, Δt, _dy)
+    end
+
+    qy_1 = if iy == ny
+        0.0 # no flux through wall
+    else
+        p_top = p_new(P, α, DP, ix, iy + 1)
+        flux_1d(ωy[ix, iy + 1], Vy[ix, iy + 1], p_center, p_top, Δt, _dy)
+    end
+
+    #residue
+    rp = (qx_1 - qx_0) * _dx + (qy_1 - qy_0) * _dy
+    return rp
 end
-
-@parallel_indices (ix) function step_bottom_row!(
-    P_new, P, DP, qx, qy, ωx, ωy, Vx, Vy, α, Δt, _dx, _dy
-)
-    p_curr = P[ix, 1] - α * DP[ix, 1]
-    p_left = P[ix - 1, 1] - α * DP[ix - 1, 1]
-
-    P_new[ix, 1] = p_curr
-    qx[ix, 1]    = flux_1d(ωx[ix, 1], Vx[ix, 1], p_left, p_curr, Δt, _dx)
-    return nothing
-end
-
-@parallel_indices (iy) function step_left_row!(
-    P_new, P, DP, qx, qy, ωx, ωy, Vx, Vy, α, Δt, _dx, _dy
-)
-    p_curr = P[1, iy] - α * DP[1, iy]
-    p_bot = P[1, iy - 1] - α * DP[1, iy - 1]
-
-    P_new[1, iy] = p_curr
-    qy[1, iy]    = flux_1d(ωy[1, iy], Vy[1, iy], p_bot, p_curr, Δt, _dy)
-    return nothing
-end
-
-# Add the pressure from the boundary conditions
-@parallel_indices (iy) function flux_inlet!(qx, ωx, Vx, P_upd, Pin, Δt, _dx_half)
-    qx[1, iy] = flux_1d(ωx[1, iy], Vx[1, iy], Pin, P_upd[1, iy], Δt, _dx_half)
-    return nothing
-end
-
-@parallel_indices (iy) function flux_outlet!(qx, ωx, Vx, P_upd, Pout, Δt, _dx_half)
-    nx_p  = size(P_upd, 1) # nx
-    nx_qx = size(qx, 1)    # nx + 1
-    qx[nx_qx, iy] = flux_1d(ωx[nx_qx, iy], Vx[nx_qx, iy], P_upd[nx_p, iy], Pout, Δt, _dx_half)
-    return nothing
-end
-
 
 # Regular iterations (iter % ndrel != 0): fuses RP, ZP, and DP in one pass
 @parallel_indices (ix, iy) function residual_and_step!(
-    RP, ZP, DP, QP, qx, qy, _dx, _dy, Δt, β
-)
-    rp = (qx[ix + 1, iy] - qx[ix, iy]) * _dx + (qy[ix, iy + 1] - qy[ix, iy]) * _dy
+    RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β
+    )
+    rp = fused_residue(P, P_new, DP, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, ix, iy)
     zp = QP[ix, iy] * rp / Δt
 
     RP[ix, iy] = rp
     ZP[ix, iy] = zp
-    DP[ix, iy] = DP[ix, iy] * β + zp
+    DP_new[ix, iy] = DP[ix, iy] * β + zp
     return nothing
 end
 
 # Damping-update iterations (iter % ndrel == 0): also saves ZP0 = ZP_new - ZP_old in the same pass
 @parallel_indices (ix, iy) function residual_update_damping!(
-    RP, ZP, ZP0, QP, qx, qy, _dx, _dy, Δt
-)
-    rp     = (qx[ix + 1, iy] - qx[ix, iy]) * _dx + (qy[ix, iy + 1] - qy[ix, iy]) * _dy
+    RP, ZP, ZP0, DP, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β
+    )
+    rp = fused_residue(P, P_new, DP, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, ix, iy)
     zp_old = ZP[ix, iy]
     zp_new = QP[ix, iy] * rp / Δt
 
@@ -192,44 +194,23 @@ end
 # pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
 # Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
 # solved iteratively
-function solve_pressure!(P, P_new, DP, RP, ZP, ZP0, QP, qx, qy, ωx, ωy, Vx, Vy, Pin, Pout, Δt, dx, dy, nx, niter, nchck, ndrel, εtol)
+function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol)
     _dx      = 1.0 / dx
     _dy      = 1.0 / dy
     _dx_half = 2.0 / dx
-    _, ny    = size(P)
-
-    # numerics
-    β = 0.8
     
     for iter in 1:niter
         # update solution
         α = 0.99 * (1 + β)
         # fluid fluxes of the corrected velocity, Dirichlet pressure at the inlet and outlet
 
-        # TODO: integrate all below up until residual into singe kernel, cutting q out entierly
-        # Calculate interior fluxes and Pressure
-        @parallel (2:nx, 2:ny) step_interior!( P_new, P, DP, qx, qy, ωx, ωy, Vx, Vy, α, Δt, _dx, _dy)
-
-        # The bottom and left rows are not updated yet (as starting index from 2 above)
-        # update them manually
-        @parallel (2:nx) step_bottom_row!( P_new, P, DP, qx, qy, ωx, ωy, Vx, Vy, α, Δt, _dx, _dy )
-        @parallel (2:ny) step_left_row!( P_new, P, DP, qx, qy, ωx, ωy, Vx, Vy, α, Δt, _dx, _dy )
-
-        # update bottom left corner
-        P_new[1,1] = P[1,1] - α * DP[1,1]
-        
-        # Swap old and new pressure
-        P, P_new = P_new, P
-
-        # Inlet and outlet fluxes across all y rows 1:ny
-        @parallel (1:ny) flux_inlet!(qx, ωx, Vx, P, Pin, Δt, _dx_half)
-        @parallel (1:ny) flux_outlet!(qx, ωx, Vx, P, Pout, Δt, _dx_half)
-
         # call different functions depending if the damping factor β is updated or not
         if iter % ndrel == 0
             @parallel (1:nx, 1:ny) residual_update_damping!(
-                RP, ZP, ZP0, QP, qx, qy, _dx, _dy, Δt
+                RP, ZP, ZP0, DP, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β
             )
+            # Swap old and new pressure
+            P, P_new = P_new, P
 
             if iter % nchck == 0
                 err = maximum(abs, RP)
@@ -247,8 +228,11 @@ function solve_pressure!(P, P_new, DP, RP, ZP, ZP0, QP, qx, qy, ωx, ωy, Vx, Vy
             @parallel (1:nx, 1:ny) update_dp!(DP, ZP, β)
         else
             @parallel (1:nx, 1:ny) residual_and_step!(
-                RP, ZP, DP, QP, qx, qy, _dx, _dy, Δt, β
+                RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β
             )
+            # Swap old and new pressure and DP
+            P, P_new = P_new, P
+            DP, DP_new = DP_new, DP
             
             if iter % nchck == 0
                 err = maximum(abs, RP)

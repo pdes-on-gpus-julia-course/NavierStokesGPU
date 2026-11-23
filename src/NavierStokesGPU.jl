@@ -40,7 +40,8 @@ include("kernel.jl")
     niter = 50nx
     nchck = 1nx
     ndrel = 10
-    nlog = 50
+    nlog = 10
+    β = 0.8
     # preprocessing
     dx = lx / nx
     dy = ly / ny
@@ -54,6 +55,7 @@ include("kernel.jl")
     Vx   = @zeros(nx+1, ny)   # x-velocity, boundary faces included: inflow and outflow
     Vy   = @zeros(nx, ny+1)   # y-velocity, zero on the walls
     DP   = @zeros(nx, ny)     # pressure search vector
+    DP_new  = @zeros(nx, ny)  # pressure search vector, temporary storage during computation
     RP   = @zeros(nx, ny)     # continuity residual
     ZP   = @zeros(nx, ny)     # preconditioned residual
     ZP0  = @zeros(nx, ny)     # preconditioned residual history
@@ -66,9 +68,6 @@ include("kernel.jl")
     # velocities interpolated to the faces of the other component
     Vyx  = @zeros(nx+1, ny)   # y-velocity on the x-faces
     Vxy  = @zeros(nx, ny+1)   # x-velocity on the interior y-faces
-    # fluid fluxes through the faces
-    qx   = @zeros(nx+1, ny)
-    qy   = @zeros(nx, ny+1)
     # water volume fractions of the faces, zero on the walls
     ωx   = @zeros(nx+1, ny)
     ωy   = @zeros(nx, ny+1)
@@ -106,7 +105,7 @@ include("kernel.jl")
         # pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
         # Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
         # solved iteratively
-        solve_pressure!(P, P_new, DP, RP, ZP, ZP0, QP, qx, qy, ωx, ωy, Vx, Vy, Pin, Pout, Δt, dx, dy, nx, niter, nchck, ndrel, εtol)
+        solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol)
         
         # velocity correction step, zero velocity inside the cylinder
         # 𝑽_{𝑛+1} = 𝑽** − Δ𝑡 * ∇𝑃_{𝑛+1}
