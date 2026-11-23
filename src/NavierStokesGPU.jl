@@ -1,8 +1,21 @@
 module NavierStokesGPU
 
+const USE_GPU = false
+@static if USE_GPU
+    using CUDA
+end
 using CairoMakie
 using Printf
 using LinearAlgebra
+using ParallelStencil
+using ParallelStencil.FiniteDifferences2D
+using AcceleratedKernels
+
+@static if USE_GPU
+    @init_parallel_stencil(CUDA, Float64, 2, inbounds=true)
+else
+    @init_parallel_stencil(Threads, Float64, 2, inbounds=true)
+end
 
 include("visualization.jl")
 include("kernel.jl")
@@ -21,7 +34,7 @@ include("kernel.jl")
     # numerics
     nx    = 256
     ny    = 128
-    nt    = 300
+    nt    = 5000
     nvis  = 20
     εtol  = 1e-6
     niter = 50nx
@@ -36,42 +49,32 @@ include("kernel.jl")
     xv = LinRange(-lx/2, lx/2, nx+1)
     yv = LinRange(-ly/2, ly/2, ny+1)
     # initialisation
-    P    = zeros(nx, ny)     # pressure
-    Vx   = zeros(nx+1, ny)   # x-velocity, boundary faces included: inflow and outflow
-    Vy   = zeros(nx, ny+1)   # y-velocity, zero on the walls
-    DP   = zeros(nx, ny)     # pressure search vector
-    RP   = zeros(nx, ny)     # continuity residual
-    ZP   = zeros(nx, ny)     # preconditioned residual
-    ZP0  = zeros(nx, ny)     # preconditioned residual history
-    QP   = zeros(nx, ny)     # preconditioner
-    θ̇    = zeros(nx, ny)     # velocity divergence
+    P    = @zeros(nx, ny)     # pressure
+    P_new = @zeros(nx, ny)    # temporary pressure storage during computation
+    Vx   = @zeros(nx+1, ny)   # x-velocity, boundary faces included: inflow and outflow
+    Vy   = @zeros(nx, ny+1)   # y-velocity, zero on the walls
+    DP   = @zeros(nx, ny)     # pressure search vector
+    RP   = @zeros(nx, ny)     # continuity residual
+    ZP   = @zeros(nx, ny)     # preconditioned residual
+    ZP0  = @zeros(nx, ny)     # preconditioned residual history
+    QP   = @zeros(nx, ny)     # preconditioner
+    θ̇    = @zeros(nx, ny)     # velocity divergence
     # velocities extended with ghost cells: zero gradient at the inlet and outlet, no slip at the walls
-    Vxe  = zeros(nx+3, ny+2)
-    Vye  = zeros(nx+2, ny+1)
-    # copy the velocities into the extended arrays and set the ghost values
-    function set_ghost_cells!(Vxe, Vye, Vx, Vy)
-        @. Vxe[2:end-1, 2:end-1] = Vx
-        @. Vxe[1, 2:end-1]       = Vx[1, :]
-        @. Vxe[end, 2:end-1]     = Vx[end, :]
-        @. Vxe[:, 1]             = -Vxe[:, 2]
-        @. Vxe[:, end]           = -Vxe[:, end-1]
-        @. Vye[2:end-1, :]       = Vy
-        @. Vye[1, :]             = Vy[1, :]
-        @. Vye[end, :]           = Vy[end, :]
-        return
-    end
+    Vxe  = @zeros(nx+3, ny+2)
+    Vye  = @zeros(nx+2, ny+3)
+
     # velocities interpolated to the faces of the other component
-    Vyx  = zeros(nx+1, ny)   # y-velocity on the x-faces
-    Vxy  = zeros(nx, ny-1)   # x-velocity on the interior y-faces
+    Vyx  = @zeros(nx+1, ny)   # y-velocity on the x-faces
+    Vxy  = @zeros(nx, ny+1)   # x-velocity on the interior y-faces
     # fluid fluxes through the faces
-    qx   = zeros(nx+1, ny)
-    qy   = zeros(nx, ny+1)
+    qx   = @zeros(nx+1, ny)
+    qy   = @zeros(nx, ny+1)
     # water volume fractions of the faces, zero on the walls
-    ωx   = zeros(nx+1, ny)
-    ωy   = zeros(nx, ny+1)
+    ωx   = @zeros(nx+1, ny)
+    ωy   = @zeros(nx, ny+1)
     # vorticity in the interior vertices and velocity magnitude in cell centres
-    Ωz   = zeros(nx-1, ny-1)
-    Vc   = zeros(nx, ny)
+    Ωz   = @zeros(nx-1, ny-1)
+    Vc   = @zeros(nx, ny)
     # face fractions outside of the cylinder, from the half-chords of the cylinder along the faces
     hx = @. sqrt(max(ri^2 - (xv - xi)^2, 0))
     hy = @. sqrt(max(ri^2 - (yv - yi)^2, 0))
@@ -103,7 +106,7 @@ include("kernel.jl")
         # pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
         # Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
         # solved iteratively
-        solve_pressure!(P, DP, RP, ZP, ZP0, QP, qx, qy, ωx, ωy, Vx, Vy, Pin, Pout, Δt, dx, dy, nx, niter, nchck, ndrel, εtol, β)
+        solve_pressure!(P, P_new, DP, RP, ZP, ZP0, QP, qx, qy, ωx, ωy, Vx, Vy, Pin, Pout, Δt, dx, dy, nx, niter, nchck, ndrel, εtol, β)
         
         # velocity correction step, zero velocity inside the cylinder
         # 𝑽_{𝑛+1} = 𝑽** − Δ𝑡 * ∇𝑃_{𝑛+1}
@@ -113,12 +116,14 @@ include("kernel.jl")
         # divergence of the fluid flux
         @. θ̇ = (ωx[2:end, :] * Vx[2:end, :] - ωx[1:end-1, :] * Vx[1:end-1, :]) / dx +
                (ωy[:, 2:end] * Vy[:, 2:end] - ωy[:, 1:end-1] * Vy[:, 1:end-1]) / dy
-        
+
+        max_v  = max(AcceleratedKernels.mapreduce(abs, max, Vx), AcceleratedKernels.mapreduce(abs, max, Vy))
+        max_θ̇  = AcceleratedKernels.mapreduce(abs, max, θ̇)
         @printf("it = %d, t = %1.3f, Δt = %1.3e, max|V| = %1.3f, max|∇⋅(ωV)| = %1.3e\n",
-                it, t, Δt, max(maximum(abs, Vx), maximum(abs, Vy)), maximum(abs, θ̇))
+                it, t, Δt, max_v, max_θ̇)
         # update figures
         if it % nvis == 0 || it == nt
-            update_viz!(plt, anim, Vc, Ωz, P, Vx, Vy, dx, dy)
+            update_viz!(plt, anim, Array(Vc), Array(Ωz), Array(P), Array(Vx), Array(Vy), dx, dy)
         end
     end
     save_viz(anim, filename="out/navier_stokes_2d.mp4")
