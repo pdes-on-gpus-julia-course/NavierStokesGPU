@@ -1,22 +1,38 @@
 # kernel.jl
 
-# TODO: Parallelise
+@parallel_indices (ix, iy) function copy_to_ext!(V_ext, V)
+    V_ext[ix + 1, iy + 1] = V[ix, iy]
+    return nothing
+end
+
+# left and right: Neumann boundary conditions
+@parallel_indices (iy) function ghost_lr_ext!(V_ext, V)
+    nx_ext = size(V_ext, 1)
+    V_ext[1, iy + 1]      = V[1, iy]
+    V_ext[nx_ext, iy + 1] = V[end, iy]
+    return nothing
+end
+
+# top and bot Walls: No slip
+@parallel_indices (ix) function ghost_tb_noslip!(V_ext, V)
+    ny_ext = size(V_ext, 2)
+    V_ext[ix + 1, 1]      = -V[ix, 1]
+    V_ext[ix + 1, ny_ext] = -V[ix, end]
+    return nothing
+end
+
 # copy the velocities into the extended arrays and set the ghost values
 function set_ghost_cells!(Vxe, Vye, Vx, Vy)
-    # top and bot Walls: No slip
-    # Vxe: size (nx + 3, ny + 2), interior Vx is (nx + 1, ny)
-    @. Vxe[2:end-1, 2:end-1] = Vx
-    @. Vxe[1, 2:end-1]       = Vxe[2, 2:end-1]
-    @. Vxe[end, 2:end-1]     = Vxe[end-1, 2:end-1]
-    @. Vxe[2:end-1, 1]       = -Vxe[2:end-1, 2]
-    @. Vxe[2:end-1, end]     = -Vxe[2:end-1, end-1]
+    nx_vx, ny_vx = size(Vx)
+    nx_vy, ny_vy = size(Vy)
 
-    # Vye: size (nx + 2, ny + 3), interior Vy is (nx, ny + 1)
-    @. Vye[2:end-1, 2:end-1] = Vy
-    @. Vye[1, 2:end-1]       = Vye[2, 2:end-1]
-    @. Vye[end, 2:end-1]     = Vye[end-1, 2:end-1]
-    @. Vye[2:end-1, 1]       = -Vye[2:end-1, 2]
-    @. Vye[2:end-1, end]     = -Vye[2:end-1, end-1]
+    @parallel (1:nx_vx, 1:ny_vx) copy_to_ext!(Vxe, Vx)
+    @parallel (1:ny_vx)          ghost_lr_ext!(Vxe, Vx)
+    @parallel (1:nx_vx)          ghost_tb_noslip!(Vxe, Vx)
+
+    @parallel (1:nx_vy, 1:ny_vy) copy_to_ext!(Vye, Vy)
+    @parallel (1:ny_vy)          ghost_lr_ext!(Vye, Vy)
+    @parallel (1:nx_vy)          ghost_tb_noslip!(Vye, Vy)
     return nothing
 end
 
@@ -50,24 +66,6 @@ function diffuse_velocities!(Vx, Vy, Vxe, Vye, Δt, η, dx, dy)
     return nothing
 end
 
-
-
-# @parallel function diffuse_v!(V, V_ext, Δt, η, _dx2, _dy2)
-#     @all(V) = @all(V) + Δt * η * (@inn_y(@d2_xi(V_ext)) * _dx2 + @inn_x(@d2_yi(V_ext)) * _dy2)
-#     return nothing
-# end
-
-# # explicit Euler step of the viscous term, use the extended arrays Vxe, Vye for the neighbours
-# function diffuse_velocities!(Vx, Vy, Vxe, Vye, Δt, η, dx, dy)
-#     set_ghost_cells!(Vxe, Vye, Vx, Vy)
-#     _dx2, _dy2 = 1.0 / dx^2, 1.0 / dy^2
-#     @parallel diffuse_v!(Vx, Vxe, Δt, η, _dx2, _dy2)
-#     @parallel diffuse_v!(Vy, Vye, Δt, η, _dx2, _dy2)
-#     return nothing
-# end
-
-
-
 @parallel_indices (ix, iy) function advect_upwind!(V_target, V_ext, Vx_adv, Vy_adv, Δt, _dx, _dy)
     gx = ix + 1
     gy = iy + 1
@@ -81,6 +79,7 @@ end
     return nothing
 end
 
+# Perform interpolation on the staggered grid
 @parallel_indices (ix, iy) function interp_corners!(dst, src)
     dst[ix, iy] = 0.25 * (src[ix, iy] + src[ix + 1, iy] + src[ix, iy + 1] + src[ix + 1, iy + 1])
     return nothing
@@ -193,11 +192,14 @@ end
 # pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
 # Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
 # solved iteratively
-function solve_pressure!(P, P_new, DP, RP, ZP, ZP0, QP, qx, qy, ωx, ωy, Vx, Vy, Pin, Pout, Δt, dx, dy, nx, niter, nchck, ndrel, εtol, β)
+function solve_pressure!(P, P_new, DP, RP, ZP, ZP0, QP, qx, qy, ωx, ωy, Vx, Vy, Pin, Pout, Δt, dx, dy, nx, niter, nchck, ndrel, εtol)
     _dx      = 1.0 / dx
     _dy      = 1.0 / dy
     _dx_half = 2.0 / dx
     _, ny    = size(P)
+
+    # numerics
+    β = 0.8
     
     for iter in 1:niter
         # update solution
@@ -222,14 +224,15 @@ function solve_pressure!(P, P_new, DP, RP, ZP, ZP0, QP, qx, qy, ωx, ωy, Vx, Vy
         # Inlet and outlet fluxes across all y rows 1:ny
         @parallel (1:ny) flux_inlet!(qx, ωx, Vx, P, Pin, Δt, _dx_half)
         @parallel (1:ny) flux_outlet!(qx, ωx, Vx, P, Pout, Δt, _dx_half)
-            
+
+        # call different functions depending if the damping factor β is updated or not
         if iter % ndrel == 0
             @parallel (1:nx, 1:ny) residual_update_damping!(
                 RP, ZP, ZP0, QP, qx, qy, _dx, _dy, Δt
             )
 
             if iter % nchck == 0
-                err = maximum(abs, RP) # or AK.mapreduce(abs, max, RP; init=0.0)
+                err = maximum(abs, RP)
                 if err < εtol
                     @printf("  converged in %.1f × N iterations\n", iter / nx)
                     break

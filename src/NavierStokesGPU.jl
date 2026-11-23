@@ -34,13 +34,13 @@ include("kernel.jl")
     # numerics
     nx    = 256
     ny    = 128
-    nt    = 5000
+    nt    = 300
     nvis  = 20
     εtol  = 1e-6
     niter = 50nx
     nchck = 1nx
     ndrel = 10
-    β     = 0.8
+    nlog = 50
     # preprocessing
     dx = lx / nx
     dy = ly / ny
@@ -106,7 +106,7 @@ include("kernel.jl")
         # pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
         # Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
         # solved iteratively
-        solve_pressure!(P, P_new, DP, RP, ZP, ZP0, QP, qx, qy, ωx, ωy, Vx, Vy, Pin, Pout, Δt, dx, dy, nx, niter, nchck, ndrel, εtol, β)
+        solve_pressure!(P, P_new, DP, RP, ZP, ZP0, QP, qx, qy, ωx, ωy, Vx, Vy, Pin, Pout, Δt, dx, dy, nx, niter, nchck, ndrel, εtol)
         
         # velocity correction step, zero velocity inside the cylinder
         # 𝑽_{𝑛+1} = 𝑽** − Δ𝑡 * ∇𝑃_{𝑛+1}
@@ -119,8 +119,10 @@ include("kernel.jl")
 
         max_v  = max(AcceleratedKernels.mapreduce(abs, max, Vx), AcceleratedKernels.mapreduce(abs, max, Vy))
         max_θ̇  = AcceleratedKernels.mapreduce(abs, max, θ̇)
+        if it % nlog == 0
         @printf("it = %d, t = %1.3f, Δt = %1.3e, max|V| = %1.3f, max|∇⋅(ωV)| = %1.3e\n",
                 it, t, Δt, max_v, max_θ̇)
+        end
         # update figures
         if it % nvis == 0 || it == nt
             update_viz!(plt, anim, Array(Vc), Array(Ωz), Array(P), Array(Vx), Array(Vy), dx, dy)
