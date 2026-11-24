@@ -1,6 +1,6 @@
 module NavierStokesGPU
 
-const USE_GPU = false
+const USE_GPU = parse(Bool, get(ENV, "USE_GPU", "false"))
 @static if USE_GPU
     using CUDA
 end
@@ -21,7 +21,7 @@ end
 include("visualization.jl")
 include("kernel.jl")
 
-@views function navier_stokes_2d()
+@views function navier_stokes_2d( nx=256, ny=128, do_visu=true)
     # physics
     lx   = 20.0     # domain length
     ly   = 10.0     # domain height
@@ -33,8 +33,6 @@ include("kernel.jl")
     Pin  = f * lx   # inlet pressure
     Pout = 0.0      # outlet pressure
     # numerics
-    nx    = 256
-    ny    = 128
     nt    = 300
     nvis  = 20
     εtol  = 1e-6
@@ -88,7 +86,9 @@ include("kernel.jl")
     # initial guess: linear pressure profile
     @. P = Pin + (Pout - Pin) * (xc + lx / 2) / lx + 0 * yc'
     # initialise figure and visualisation
-    fig, plt, anim = init_viz(xc, yc, xv, yv, Vc, Ωz, P, xi, yi, ri)
+    if do_visu 
+        fig, plt, anim = init_viz(xc, yc, xv, yv, Vc, Ωz, P, xi, yi, ri)
+    end
     # time loop
     t = 0.0
     for it in 1:nt
@@ -130,11 +130,11 @@ include("kernel.jl")
                 it, t, Δt, max_v, max_θ̇)
         end
         # update figures
-        if it % nvis == 0 || it == nt
+        if do_visu && it % nvis == 0 || it == nt
             update_viz!(plt, anim, Array(Vc), Array(Ωz), Array(P), Array(Vx[2:end-1,2:end-1]), Array(Vy[2:end-1,2:end-1]), dx, dy)
         end
     end
-    save_viz(anim, filename="out/navier_stokes_2d.mp4")
+    if do_visu save_viz(anim, filename="out/navier_stokes_2d.mp4") end
     return
 end
 
