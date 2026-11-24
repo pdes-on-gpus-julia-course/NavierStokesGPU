@@ -53,8 +53,10 @@ include("kernel.jl")
     # initialisation
     P    = @zeros(nx, ny)     # pressure
     P_new = @zeros(nx, ny)    # temporary pressure storage during computation
-    Vx   = @zeros(nx+1, ny)   # x-velocity, boundary faces included: inflow and outflow
-    Vy   = @zeros(nx, ny+1)   # y-velocity, zero on the walls
+    Vx   = @zeros(nx+3, ny+2)   # x-velocity, boundary faces included: inflow and outflow
+    Vy   = @zeros(nx+2, ny+3)   # y-velocity, zero on the walls
+    Vx_new   = @zeros(nx+3, ny+2)   # temporary storage
+    Vy_new   = @zeros(nx+2, ny+3)   # temporary storage
     DP   = @zeros(nx, ny)     # pressure search vector
     DP_new  = @zeros(nx, ny)  # pressure search vector, temporary storage during computation
     RP   = @zeros(nx, ny)     # continuity residual
@@ -67,8 +69,8 @@ include("kernel.jl")
     Vye  = @zeros(nx+2, ny+3)
 
     # velocities interpolated to the faces of the other component
-    Vyx  = @zeros(nx+1, ny)   # y-velocity on the x-faces
-    Vxy  = @zeros(nx, ny+1)   # x-velocity on the interior y-faces
+    Vyx  = @zeros(nx+3, ny+2)   # y-velocity on the x-faces
+    Vxy  = @zeros(nx+2, ny+3)   # x-velocity on the interior y-faces
     # water volume fractions of the faces, zero on the walls
     ωx   = @zeros(nx+1, ny)
     ωy   = @zeros(nx, ny+1)
@@ -98,10 +100,16 @@ include("kernel.jl")
         
         # velocity diffusion step
         # perform 𝑽* = 𝑽_n + Δ𝑡*𝜂*Δ𝑽_𝑛
-        diffuse_velocities!(Vx, Vy, Vxe, Vye, Δt, η, dx, dy)
+        diffuse_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny)
+        # swap old and new velocity
+        Vx, Vx_new = Vx_new, Vx
+        Vy, Vy_new = Vy_new, Vy
         
         # velocity advection, first order upwind
-        advect_velocities!(Vx, Vy, Vxe, Vye, Vyx, Vxy, Δt, dx, dy)
+        advect_velocities!(Vx, Vy, Vx_new, Vy_new, Vyx, Vxy, Δt, dx, dy, nx, ny)
+        # swap old and new velocity
+        Vx, Vx_new = Vx_new, Vx
+        Vy, Vy_new = Vy_new, Vy
             
         # pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
         # Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
@@ -110,12 +118,13 @@ include("kernel.jl")
         
         # velocity correction step, zero velocity inside the cylinder
         # 𝑽_{𝑛+1} = 𝑽** − Δ𝑡 * ∇𝑃_{𝑛+1}
-        correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy)
+        correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny)
         
         t += Δt
         # divergence of the fluid flux
-        @. θ̇ = (ωx[2:end, :] * Vx[2:end, :] - ωx[1:end-1, :] * Vx[1:end-1, :]) / dx +
-               (ωy[:, 2:end] * Vy[:, 2:end] - ωy[:, 1:end-1] * Vy[:, 1:end-1]) / dy
+        @. θ̇ = (ωx[2:end, :] * Vx[3:end-1, 2:end-1] - ωx[1:end-1, :] * Vx[2:end-2, 2:end-1]) / dx +
+               (ωy[:, 2:end] * Vy[2:end-1, 3:end-1] - ωy[:, 1:end-1] * Vy[2:end-1, 2:end-2]) / dy
+
 
         max_v  = max(AcceleratedKernels.mapreduce(abs, max, Vx), AcceleratedKernels.mapreduce(abs, max, Vy))
         max_θ̇  = AcceleratedKernels.mapreduce(abs, max, θ̇)
@@ -125,7 +134,7 @@ include("kernel.jl")
         end
         # update figures
         if it % nvis == 0 || it == nt
-            update_viz!(plt, anim, Array(Vc), Array(Ωz), Array(P), Array(Vx), Array(Vy), dx, dy)
+            update_viz!(plt, anim, Array(Vc), Array(Ωz), Array(P), Array(Vx[2:end-1,2:end-1]), Array(Vy[2:end-1,2:end-1]), dx, dy)
         end
     end
     save_viz(anim, filename="out/navier_stokes_2d.mp4")
@@ -164,8 +173,11 @@ function bench_kernels(nx=1024, ny=1024)
     # initialisation
     P    = @zeros(nx, ny)     # pressure
     P_new = @zeros(nx, ny)    # temporary pressure storage during computation
-    Vx   = @zeros(nx+1, ny)   # x-velocity, boundary faces included: inflow and outflow
-    Vy   = @zeros(nx, ny+1)   # y-velocity, zero on the walls
+    Vx   = @zeros(nx+3, ny+2)   # x-velocity, boundary faces included: inflow and outflow
+    Vy   = @zeros(nx+2, ny+3)   # y-velocity, zero on the walls
+    Vx_new   = @zeros(nx+3, ny+2)   # temporary storage
+    Vy_new   = @zeros(nx+2, ny+3)   # temporary storage
+    
     DP   = @zeros(nx, ny)     # pressure search vector
     DP_new  = @zeros(nx, ny)  # pressure search vector, temporary storage during computation
     RP   = @zeros(nx, ny)     # continuity residual
@@ -178,8 +190,8 @@ function bench_kernels(nx=1024, ny=1024)
     Vye  = @zeros(nx+2, ny+3)
 
     # velocities interpolated to the faces of the other component
-    Vyx  = @zeros(nx+1, ny)   # y-velocity on the x-faces
-    Vxy  = @zeros(nx, ny+1)   # x-velocity on the interior y-faces
+    Vyx  = @zeros(nx+3, ny+2)   # y-velocity on the x-faces
+    Vxy  = @zeros(nx+2, ny+3)   # x-velocity on the interior y-faces
     # water volume fractions of the faces, zero on the walls
     ωx   = @zeros(nx+1, ny)
     ωy   = @zeros(nx, ny+1)
@@ -211,15 +223,15 @@ function bench_kernels(nx=1024, ny=1024)
 
     # Always perform an additional initial run to perform JIT compilation if necessary.
     # 1. Diffusion: necessary = read Vx, Vy + write Vx, Vy
-    diffuse_velocities!(Vx, Vy, Vxe, Vye, Δt, η, dx, dy)
+    diffuse_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny)
     @synchronize
-    t_diff = @belapsed (diffuse_velocities!($Vx, $Vy, $Vxe, $Vye, $Δt, $η, $dx, $dy); @synchronize)
+    t_diff = @belapsed (diffuse_velocities!($Vx, $Vy, $Vx_new, $Vy_new, $Δt, $η, $dx, $dy, $nx, $ny); @synchronize)
     teff_diff = (2 * n_vx + 2 * n_vy) * elem_bytes / t_diff / 1e9
 
     # 2. Advection: necessary = read Vx, Vy + write Vx, Vy
-    advect_velocities!(Vx, Vy, Vxe, Vye, Vyx, Vxy, Δt, dx, dy)
+    advect_velocities!(Vx, Vy, Vx_new, Vy_new, Vyx, Vxy, Δt, dx, dy, nx, ny)
     @synchronize
-    t_adv = @belapsed (advect_velocities!($Vx, $Vy, $Vxe, $Vye, $Vyx, $Vxy, $Δt, $dx, $dy); @synchronize)
+    t_adv = @belapsed (advect_velocities!($Vx, $Vy, $Vx_new, $Vy_new, $Vyx, $Vxy, $Δt, $dx, $dy, $nx, $ny); @synchronize)
     teff_adv = (2 * n_vx + 2 * n_vy) * elem_bytes / t_adv / 1e9
 
     # 3. Residual & step: necessary = 7 reads (P, DP, QP, ωx, ωy, Vx, Vy) + 4 writes (P_new, RP, ZP, DP_new)
@@ -229,9 +241,9 @@ function bench_kernels(nx=1024, ny=1024)
     teff_res = (11 * n_p) * elem_bytes / t_res / 1e9
 
     # 4. Velocity correction: necessary = read (Vx, P, ωx) + write Vx, read (Vy, P, ωy) + write Vy
-    correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy)
+    correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny)
     @synchronize
-    t_corr = @belapsed (correct_velocities!($Vx, $Vy, $P, $ωx, $ωy, $Pin, $Pout, $Δt, $dx, $dy); @synchronize)
+    t_corr = @belapsed (correct_velocities!($Vx, $Vy, $P, $ωx, $ωy, $Pin, $Pout, $Δt, $dx, $dy, $nx, $ny); @synchronize)
     teff_corr = (4 * n_vx + 4 * n_vy) * elem_bytes / t_corr / 1e9
 
     @printf("Benchmark on %d × %d grid (%s):\n", nx, ny, eltype(P))

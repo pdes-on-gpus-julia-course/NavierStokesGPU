@@ -6,33 +6,26 @@
 end
 
 # left and right: Neumann boundary conditions
-@parallel_indices (iy) function ghost_lr_ext!(V_ext, V)
-    nx_ext = size(V_ext, 1)
-    V_ext[1, iy + 1]      = V[1, iy]
-    V_ext[nx_ext, iy + 1] = V[end, iy]
+@parallel_indices (iy) function boundary_lr_ext!(V)
+    V[1, iy+1]   = V[2, iy+1]
+    V[end, iy+1] = V[end-1, iy+1]
     return nothing
 end
 
 # top and bot Walls: No slip
-@parallel_indices (ix) function ghost_tb_noslip!(V_ext, V)
-    ny_ext = size(V_ext, 2)
-    V_ext[ix + 1, 1]      = -V[ix, 1]
-    V_ext[ix + 1, ny_ext] = -V[ix, end]
+@parallel_indices (ix) function boundary_tb_noslip!(V)
+    V[ix+1, 1]   = -V[ix+1, 2]
+    V[ix+1, end] = -V[ix+1, end-1]
     return nothing
 end
 
-# copy the velocities into the extended arrays and set the ghost values
-function set_ghost_cells!(Vxe, Vye, Vx, Vy)
-    nx_vx, ny_vx = size(Vx)
-    nx_vy, ny_vy = size(Vy)
+# enforce boundary conditions on the grid
+function set_boundary_cells!(Vx, Vy, nx, ny)
+    @parallel (1:ny)          boundary_lr_ext!(Vx)
+    @parallel (1:nx+1)          boundary_tb_noslip!(Vx)
 
-    @parallel (1:nx_vx, 1:ny_vx) copy_to_ext!(Vxe, Vx)
-    @parallel (1:ny_vx)          ghost_lr_ext!(Vxe, Vx)
-    @parallel (1:nx_vx)          ghost_tb_noslip!(Vxe, Vx)
-
-    @parallel (1:nx_vy, 1:ny_vy) copy_to_ext!(Vye, Vy)
-    @parallel (1:ny_vy)          ghost_lr_ext!(Vye, Vy)
-    @parallel (1:nx_vy)          ghost_tb_noslip!(Vye, Vy)
+    @parallel (1:ny+1)          boundary_lr_ext!(Vy)
+    @parallel (1:nx)          boundary_tb_noslip!(Vy)
     return nothing
 end
 
@@ -48,57 +41,58 @@ end
 
 # velocity diffusion step
 # perform 𝑽* = 𝑽_n + Δ𝑡*𝜂*Δ𝑽_𝑛
-@parallel_indices (ix, iy) function diffuse_v!(V, V_ext, Δt, η, _dx2, _dy2)
+@parallel_indices (ix, iy) function diffuse_v!(V, V_new, Δt, η, _dx2, _dy2)
     gx = ix + 1
     gy = iy + 1
-    d2x = (V_ext[gx + 1, gy] - 2.0 * V_ext[gx, gy] + V_ext[gx - 1, gy]) * _dx2
-    d2y = (V_ext[gx, gy + 1] - 2.0 * V_ext[gx, gy] + V_ext[gx, gy - 1]) * _dy2
-    V[ix, iy] = V[ix, iy] + Δt * η * (d2x + d2y)
+    d2x = (V[gx + 1, gy] - 2.0 * V[gx, gy] + V[gx - 1, gy]) * _dx2
+    d2y = (V[gx, gy + 1] - 2.0 * V[gx, gy] + V[gx, gy - 1]) * _dy2
+    V_new[gx, gy] = V[gx, gy] + Δt * η * (d2x + d2y)
     return nothing
 end
 
-# explicit Euler step of the viscous term, use the extended arrays Vxe, Vye for the neighbours
-function diffuse_velocities!(Vx, Vy, Vxe, Vye, Δt, η, dx, dy)
-    set_ghost_cells!(Vxe, Vye, Vx, Vy)
+# explicit Euler step of the viscous term
+function diffuse_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny)
+    set_boundary_cells!(Vx, Vy, nx, ny)
     _dx2, _dy2 = 1.0 / dx^2, 1.0 / dy^2
-    @parallel (1:size(Vx, 1), 1:size(Vx, 2)) diffuse_v!(Vx, Vxe, Δt, η, _dx2, _dy2)
-    @parallel (1:size(Vy, 1), 1:size(Vy, 2)) diffuse_v!(Vy, Vye, Δt, η, _dx2, _dy2)
+    @parallel (1:nx+1, 1:ny) diffuse_v!(Vx, Vx_new, Δt, η, _dx2, _dy2)
+    @parallel (1:nx, 1:ny+1) diffuse_v!(Vy, Vy_new, Δt, η, _dx2, _dy2)
     return nothing
 end
 
-@parallel_indices (ix, iy) function advect_upwind!(V_target, V_ext, Vx_adv, Vy_adv, Δt, _dx, _dy)
+@parallel_indices (ix, iy) function advect_upwind!(V_new, V, Vx_adv, Vy_adv, Δt, _dx, _dy)
     gx = ix + 1
     gy = iy + 1
     # non-conservative form (V⋅∇)V, select the one-sided difference with max(V, 0) and min(V, 0)
-    V_target[ix, iy] = V_ext[gx, gy] - Δt * (
-        (max(Vx_adv[ix, iy], 0.0) * (V_ext[gx, gy]     - V_ext[gx - 1, gy]) +
-         min(Vx_adv[ix, iy], 0.0) * (V_ext[gx + 1, gy] - V_ext[gx, gy])) * _dx +
-        (max(Vy_adv[ix, iy], 0.0) * (V_ext[gx, gy]     - V_ext[gx, gy - 1]) +
-         min(Vy_adv[ix, iy], 0.0) * (V_ext[gx, gy + 1] - V_ext[gx, gy])) * _dy
+    V_new[gx, gy] = V[gx, gy] - Δt * (
+        (max(Vx_adv[gx, gy], 0.0) * (V[gx, gy]     - V[gx - 1, gy]) +
+         min(Vx_adv[gx, gy], 0.0) * (V[gx + 1, gy] - V[gx, gy])) * _dx +
+        (max(Vy_adv[gx, gy], 0.0) * (V[gx, gy]     - V[gx, gy - 1]) +
+         min(Vy_adv[gx, gy], 0.0) * (V[gx, gy + 1] - V[gx, gy])) * _dy
     )
     return nothing
 end
 
 # Perform interpolation on the staggered grid
 @parallel_indices (ix, iy) function interp_corners!(dst, src)
-    dst[ix, iy] = 0.25 * (src[ix, iy] + src[ix + 1, iy] + src[ix, iy + 1] + src[ix + 1, iy + 1])
+    gx = ix + 1
+    gy = iy + 1
+    dst[gx, gy] = 0.25 * (src[gx, gy] + src[gx + 1, gy] + src[gx, gy + 1] + src[gx + 1, gy + 1])
     return nothing
 end
 
 # velocity advection, first order upwind
-function advect_velocities!(Vx, Vy, Vxe, Vye, Vyx, Vxy, Δt, dx, dy)
-    set_ghost_cells!(Vxe, Vye, Vx, Vy)
+function advect_velocities!(Vx, Vy, Vx_new, Vy_new, Vyx, Vxy, Δt, dx, dy, nx, ny)
+    set_boundary_cells!(Vx, Vy, nx, ny)
     _dx, _dy = 1.0 / dx, 1.0 / dy
-    nx_vy, ny_vy = size(Vy)
 
-    @parallel (1:size(Vyx, 1), 1:size(Vyx, 2)) interp_corners!(Vyx, Vye)
-    @parallel (1:size(Vxy, 1), 1:size(Vxy, 2)) interp_corners!(Vxy, Vxe)
+    @parallel (1:nx, 1:ny+1) interp_corners!(Vyx, Vy)
+    @parallel (1:nx+1, 1:ny) interp_corners!(Vxy, Vx)
 
     # Vx: 
-    @parallel (1:size(Vx, 1), 1:size(Vx, 2)) advect_upwind!(Vx, Vxe, Vx, Vyx, Δt, _dx, _dy)
+    @parallel (1:nx+1, 1:ny) advect_upwind!(Vx_new, Vx, Vx, Vyx, Δt, _dx, _dy)
 
     # Vy:
-    @parallel (1:size(Vy, 1), 1:size(Vy, 2)) advect_upwind!(Vy, Vye, Vxy, Vy, Δt, _dx, _dy)
+    @parallel (1:nx, 1:ny+1) advect_upwind!(Vy_new, Vy, Vxy, Vy, Δt, _dx, _dy)
     return nothing
 end
 
@@ -121,37 +115,39 @@ end
     P, P_new, DP, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, ix, iy
 )
     nx, ny = size(P)
+    gx = ix + 1
+    gy = iy + 1
     p_center = p_new(P, α, DP, ix, iy)
 
     # Write update pressure value at the index where centred
     P_new[ix, iy] = p_center
 
     qx_0 = if ix == 1
-        flux_1d(ωx[1, iy], Vx[1, iy], Pin, p_center, Δt, _dx_half) # Pressure forced by boundary condition
+        flux_1d(ωx[1, iy], Vx[2, gy], Pin, p_center, Δt, _dx_half) # Pressure forced by boundary condition
     else
         p_left = p_new(P, α, DP, ix - 1, iy)
-        flux_1d(ωx[ix, iy], Vx[ix, iy], p_left, p_center, Δt, _dx)
+        flux_1d(ωx[ix, iy], Vx[gx, gy], p_left, p_center, Δt, _dx)
     end
 
     qx_1 = if ix == nx
-        flux_1d(ωx[nx + 1, iy], Vx[nx + 1, iy], p_center, Pout, Δt, _dx_half)  # Pressure forced by boundary condition
+        flux_1d(ωx[nx + 1, iy], Vx[nx + 2, gy], p_center, Pout, Δt, _dx_half)  # Pressure forced by boundary condition
     else
         p_right = p_new(P, α, DP, ix + 1, iy)
-        flux_1d(ωx[ix + 1, iy], Vx[ix + 1, iy], p_center, p_right, Δt, _dx)
+        flux_1d(ωx[ix + 1, iy], Vx[gx + 1, gy], p_center, p_right, Δt, _dx)
     end
 
     qy_0 = if iy == 1
         0.0 # no flux through wall
     else
         p_bot = p_new(P, α, DP, ix, iy - 1)
-        flux_1d(ωy[ix, iy], Vy[ix, iy], p_bot, p_center, Δt, _dy)
+        flux_1d(ωy[ix, iy], Vy[gx, gy], p_bot, p_center, Δt, _dy)
     end
 
     qy_1 = if iy == ny
         0.0 # no flux through wall
     else
         p_top = p_new(P, α, DP, ix, iy + 1)
-        flux_1d(ωy[ix, iy + 1], Vy[ix, iy + 1], p_center, p_top, Δt, _dy)
+        flux_1d(ωy[ix, iy + 1], Vy[gx, gy + 1], p_center, p_top, Δt, _dy)
     end
 
     #residue
@@ -249,33 +245,36 @@ end
     nx_p  = size(P, 1)  # nx
     nx_vx = size(Vx, 1) # nx + 1
 
-    vx_new = if ix == 1  # boundary
-        Vx[1, iy] - Δt * (P[1, iy] - Pin) * _dx_half
-    elseif ix == nx_vx # boundary
-        Vx[nx_vx, iy] - Δt * (Pout - P[nx_p, iy]) * _dx_half
+    gx = ix + 1
+    gy = iy + 1
+        
+    vx_new = if gx == 2  # boundary
+        Vx[2, gy] - Δt * (P[1, iy] - Pin) * _dx_half
+    elseif gx == nx_vx-1 # boundary
+        Vx[nx_vx-1, gy] - Δt * (Pout - P[nx_p, iy]) * _dx_half
     else
-        Vx[ix, iy] - Δt * (P[ix, iy] - P[ix - 1, iy]) * _dx
+        Vx[gx, gy] - Δt * (P[ix, iy] - P[ix - 1, iy]) * _dx
     end
 
     #zero velocity inside the cylinder
-    Vx[ix, iy] = ωx[ix, iy] > 0 ? vx_new : 0.0;
+    Vx[gx, gy] = ωx[ix, iy] > 0 ? vx_new : 0.0;
     return nothing
 end
 
 @parallel_indices (ix, iy) function correct_vy!(Vy, P, ωy, Δt, _dy)
-    ny_p  = size(P, 2)  # ny
-    ny_vy = size(Vy, 2) # ny + 1
+    gx = ix + 1
+    gy = iy + 1
 
-    vy_new = Vy[ix, iy] - Δt * (P[ix, iy] - P[ix, iy - 1]) * _dy
+    vy_new = Vy[gx, gy] - Δt * (P[ix, iy] - P[ix, iy - 1]) * _dy
 
     #zero velocity inside the cylinder
-    Vy[ix, iy] = ωy[ix, iy] > 0 ? vy_new : 0.0;
+    Vy[gx, gy] = ωy[ix, iy] > 0 ? vy_new : 0.0;
     return nothing
 end
 
 # velocity correction step
 # 𝑽_{𝑛+1} = 𝑽** − Δ𝑡 * ∇𝑃_{𝑛+1}
-function correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy)
+function correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny)
     _dx      = 1.0 / dx
     _dy      = 1.0 / dy
     _dx_half = 2.0 / dx
@@ -283,8 +282,8 @@ function correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy)
     nx_vx, ny_vx = size(Vx)
     nx_vy, ny_vy = size(Vy)
 
-    @parallel (1:nx_vx, 1:ny_vx) correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half)
-    @parallel (1:nx_vy, 2:ny_vy-1) correct_vy!(Vy, P, ωy, Δt, _dy)
+    @parallel (1:nx_vx-3, 1:ny_vx-2) correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half)
+    @parallel (1:nx_vy-2, 2:ny_vy-3) correct_vy!(Vy, P, ωy, Δt, _dy)
     return nothing
 end
         
