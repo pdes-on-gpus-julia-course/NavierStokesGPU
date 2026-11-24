@@ -12,5 +12,6 @@ Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 
 [compat]
 AcceleratedKernels = "0.5.13"
+BenchmarkTools = "1.8.0"
 LinearAlgebra = "1.12.0"
 Printf = "1.11.0"

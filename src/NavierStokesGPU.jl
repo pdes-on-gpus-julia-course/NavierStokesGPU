@@ -10,6 +10,7 @@ using LinearAlgebra
 using ParallelStencil
 using ParallelStencil.FiniteDifferences2D
 using AcceleratedKernels
+using BenchmarkTools
 
 @static if USE_GPU
     @init_parallel_stencil(CUDA, Float64, 2, inbounds=true)
@@ -129,6 +130,115 @@ include("kernel.jl")
     end
     save_viz(anim, filename="out/navier_stokes_2d.mp4")
     return
+end
+
+# Measure the execution time of indiviual kernels.
+function bench_kernels(nx=1024, ny=1024)
+    # intalise parameters
+    # physics
+    lx   = 20.0     # domain length
+    ly   = 10.0     # domain height
+    ri   = 1.0      # cylinder radius
+    xi   = -lx / 4  # cylinder centre x
+    yi   = 0.05     # cylinder centre y, slightly off the centreline to trigger vortex shedding
+    η    = 1e-3     # fluid viscosity, density ρ = 1
+    f    = 1.0      # pressure gradient in the x direction
+    Pin  = f * lx   # inlet pressure
+    Pout = 0.0      # outlet pressure
+    # numerics
+    nt    = 300
+    nvis  = 20
+    εtol  = 1e-6
+    niter = 50nx
+    nchck = 1nx
+    ndrel = 10
+    nlog = 10
+    β = 0.8
+    # preprocessing
+    dx = lx / nx
+    dy = ly / ny
+    xc = LinRange(-lx/2+dx/2, lx/2-dx/2, nx)
+    yc = LinRange(-ly/2+dy/2, ly/2-dy/2, ny)
+    xv = LinRange(-lx/2, lx/2, nx+1)
+    yv = LinRange(-ly/2, ly/2, ny+1)
+    # initialisation
+    P    = @zeros(nx, ny)     # pressure
+    P_new = @zeros(nx, ny)    # temporary pressure storage during computation
+    Vx   = @zeros(nx+1, ny)   # x-velocity, boundary faces included: inflow and outflow
+    Vy   = @zeros(nx, ny+1)   # y-velocity, zero on the walls
+    DP   = @zeros(nx, ny)     # pressure search vector
+    DP_new  = @zeros(nx, ny)  # pressure search vector, temporary storage during computation
+    RP   = @zeros(nx, ny)     # continuity residual
+    ZP   = @zeros(nx, ny)     # preconditioned residual
+    ZP0  = @zeros(nx, ny)     # preconditioned residual history
+    QP   = @zeros(nx, ny)     # preconditioner
+    θ̇    = @zeros(nx, ny)     # velocity divergence
+    # velocities extended with ghost cells: zero gradient at the inlet and outlet, no slip at the walls
+    Vxe  = @zeros(nx+3, ny+2)
+    Vye  = @zeros(nx+2, ny+3)
+
+    # velocities interpolated to the faces of the other component
+    Vyx  = @zeros(nx+1, ny)   # y-velocity on the x-faces
+    Vxy  = @zeros(nx, ny+1)   # x-velocity on the interior y-faces
+    # water volume fractions of the faces, zero on the walls
+    ωx   = @zeros(nx+1, ny)
+    ωy   = @zeros(nx, ny+1)
+    # vorticity in the interior vertices and velocity magnitude in cell centres
+    Ωz   = @zeros(nx-1, ny-1)
+    Vc   = @zeros(nx, ny)
+    # face fractions outside of the cylinder, from the half-chords of the cylinder along the faces
+    hx = @. sqrt(max(ri^2 - (xv - xi)^2, 0))
+    hy = @. sqrt(max(ri^2 - (yv - yi)^2, 0))
+    @. ωx = 1 - max(min(yc' + dy / 2, yi + hx) - max(yc' - dy / 2, yi - hx), 0) / dy
+    @. ωy = 1 - max(min(xc + dx / 2, xi + hy') - max(xc - dx / 2, xi - hy'), 0) / dx
+    @. ωy[:, 1]   = 0
+    @. ωy[:, end] = 0
+    # preconditioner: 2 / Gershgorin row sum of the weighted Poisson operator, scaled by Δt in the iterations
+    # zero in the cells completely covered by the cylinder
+    @. QP = (ωx[1:end-1, :] + ωx[2:end, :]) / dx^2 + (ωy[:, 1:end-1] + ωy[:, 2:end]) / dy^2
+    @. QP = ifelse(QP > 0, inv(QP), 0.0)
+    # initial guess: linear pressure profile
+    @. P = Pin + (Pout - Pin) * (xc + lx / 2) / lx + 0 * yc'
+
+    _dx, _dy, _dx_half = 1.0 / dx, 1.0 / dy, 2.0 / dx
+    α = 0.99 * (1 + β)
+    Δt = 0.0002
+    
+    elem_bytes = sizeof(eltype(P)) # 8 bytes for Float64
+    n_vx = length(Vx)
+    n_vy = length(Vy)
+    n_p  = length(P)
+
+    # Always perform an additional initial run to perform JIT compilation if necessary.
+    # 1. Diffusion: necessary = read Vx, Vy + write Vx, Vy
+    diffuse_velocities!(Vx, Vy, Vxe, Vye, Δt, η, dx, dy)
+    @synchronize
+    t_diff = @belapsed (diffuse_velocities!($Vx, $Vy, $Vxe, $Vye, $Δt, $η, $dx, $dy); @synchronize)
+    teff_diff = (2 * n_vx + 2 * n_vy) * elem_bytes / t_diff / 1e9
+
+    # 2. Advection: necessary = read Vx, Vy + write Vx, Vy
+    advect_velocities!(Vx, Vy, Vxe, Vye, Vyx, Vxy, Δt, dx, dy)
+    @synchronize
+    t_adv = @belapsed (advect_velocities!($Vx, $Vy, $Vxe, $Vye, $Vyx, $Vxy, $Δt, $dx, $dy); @synchronize)
+    teff_adv = (2 * n_vx + 2 * n_vy) * elem_bytes / t_adv / 1e9
+
+    # 3. Residual & step: necessary = 7 reads (P, DP, QP, ωx, ωy, Vx, Vy) + 4 writes (P_new, RP, ZP, DP_new)
+    @parallel (1:nx, 1:ny) residual_and_step!(RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β)
+    @synchronize
+    t_res = @belapsed (@parallel (1:$nx, 1:$ny) residual_and_step!($RP, $ZP, $DP, $DP_new, $QP, $P, $P_new, $ωx, $ωy, $Vx, $Vy, $Pin, $Pout, $α, $Δt, $_dx, $_dy, $_dx_half, $β); @synchronize)
+    teff_res = (11 * n_p) * elem_bytes / t_res / 1e9
+
+    # 4. Velocity correction: necessary = read (Vx, P, ωx) + write Vx, read (Vy, P, ωy) + write Vy
+    correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy)
+    @synchronize
+    t_corr = @belapsed (correct_velocities!($Vx, $Vy, $P, $ωx, $ωy, $Pin, $Pout, $Δt, $dx, $dy); @synchronize)
+    teff_corr = (4 * n_vx + 4 * n_vy) * elem_bytes / t_corr / 1e9
+
+    @printf("Benchmark on %d × %d grid (%s):\n", nx, ny, eltype(P))
+    @printf("diffuse_velocities! : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_diff * 1e3, teff_diff)
+    @printf("advect_velocities!  : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_adv  * 1e3, teff_adv)
+    @printf("residual_and_step!  : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_res  * 1e3, teff_res)
+    @printf("correct_velocities! : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_corr * 1e3, teff_corr)
 end
 
 end # module NavierStokesGPU
