@@ -1,0 +1,9 @@
+using Test
+
+@testset "Navier-Stokes" begin
+    for file in ("test2D.jl", "test3D.jl")
+        test = joinpath(@__DIR__, file)
+        cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) $test`
+        @test success(pipeline(cmd; stdout, stderr))
+    end
+end
