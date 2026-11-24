@@ -59,24 +59,76 @@ function diffuse_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny)
     return nothing
 end
 
-@parallel_indices (ix, iy) function advect_upwind!(V_new, V, Vx_adv, Vy_adv, Δt, _dx, _dy)
+@parallel_indices (ix, iy) function advect!(Vx, Vy, Vx_new, Vy_new, Δt, _dx, _dy, nx, ny)
     gx = ix + 1
     gy = iy + 1
-    # non-conservative form (V⋅∇)V, select the one-sided difference with max(V, 0) and min(V, 0)
-    V_new[gx, gy] = V[gx, gy] - Δt * (
-        (max(Vx_adv[gx, gy], 0.0) * (V[gx, gy]     - V[gx - 1, gy]) +
-         min(Vx_adv[gx, gy], 0.0) * (V[gx + 1, gy] - V[gx, gy])) * _dx +
-        (max(Vy_adv[gx, gy], 0.0) * (V[gx, gy]     - V[gx, gy - 1]) +
-         min(Vy_adv[gx, gy], 0.0) * (V[gx, gy + 1] - V[gx, gy])) * _dy
-    )
-    return nothing
-end
 
-# Perform interpolation on the staggered grid
-@parallel_indices (ix, iy) function interp_corners!(dst, src)
-    gx = ix + 1
-    gy = iy + 1
-    dst[gx, gy] = 0.25 * (src[gx, gy] + src[gx + 1, gy] + src[gx, gy + 1] + src[gx + 1, gy + 1])
+    if ix <= nx && iy <= ny
+        vx_c = Vx[gx, gy]
+        vx_w = Vx[gx - 1, gy]
+        vx_e = Vx[gx + 1, gy]
+        vx_s = Vx[gx, gy - 1]
+        vx_n = Vx[gx, gy + 1]
+
+        vy_c = Vy[gx, gy]
+        vy_w = Vy[gx - 1, gy]
+        vy_e = Vy[gx + 1, gy]
+        vy_s = Vy[gx, gy - 1]
+        vy_n = Vy[gx, gy + 1]
+
+        # Perform interpolation on the staggered grid
+        vyx = 0.25 * (vy_c + vy_e + vy_n + Vy[gx + 1, gy + 1])
+        vxy = 0.25 * (vx_c + vx_e + vx_n + Vx[gx + 1, gy + 1])
+
+        # non-conservative form (V⋅∇)V, explicit upwind branch per sign
+        dux_x = vx_c > 0.0 ? (vx_c - vx_w) : (vx_e - vx_c)
+        dux_y = vyx  > 0.0 ? (vx_c - vx_s) : (vx_n - vx_c)
+        adv_x = vx_c * dux_x * _dx + vyx * dux_y * _dy
+
+        duy_x = vxy  > 0.0 ? (vy_c - vy_w) : (vy_e - vy_c)
+        duy_y = vy_c > 0.0 ? (vy_c - vy_s) : (vy_n - vy_c)
+        adv_y = vxy * duy_x * _dx + vy_c * duy_y * _dy
+
+        Vx_new[gx, gy] = vx_c - Δt * adv_x
+        Vy_new[gx, gy] = vy_c - Δt * adv_y
+
+    elseif iy <= ny # last column of Vx (ix == nx + 1)
+        vx_c = Vx[gx, gy]
+        vx_w = Vx[gx - 1, gy]
+        vx_e = Vx[gx + 1, gy]
+        vx_s = Vx[gx, gy - 1]
+        vx_n = Vx[gx, gy + 1]
+
+        vy_c = Vy[gx, gy]
+        vy_n = Vy[gx, gy + 1]
+
+        vyx = 0.5 * (vy_c + vy_n)
+
+        dux_x = vx_c > 0.0 ? (vx_c - vx_w) : (vx_e - vx_c)
+        dux_y = vyx  > 0.0 ? (vx_c - vx_s) : (vx_n - vx_c)
+        adv_x = vx_c * dux_x * _dx + vyx * dux_y * _dy
+
+        Vx_new[gx, gy] = vx_c - Δt * adv_x
+
+    elseif ix <= nx # last row of Vy (iy == ny + 1)
+        vx_c = Vx[gx, gy]
+        vx_e = Vx[gx + 1, gy]
+
+        vy_c = Vy[gx, gy]
+        vy_w = Vy[gx - 1, gy]
+        vy_e = Vy[gx + 1, gy]
+        vy_s = Vy[gx, gy - 1]
+        vy_n = Vy[gx, gy + 1]
+
+        vxy = 0.5 * (vx_c + vx_e)
+
+        duy_x = vxy  > 0.0 ? (vy_c - vy_w) : (vy_e - vy_c)
+        duy_y = vy_c > 0.0 ? (vy_c - vy_s) : (vy_n - vy_c)
+        adv_y = vxy * duy_x * _dx + vy_c * duy_y * _dy
+
+        Vy_new[gx, gy] = vy_c - Δt * adv_y
+    end
+
     return nothing
 end
 
@@ -85,14 +137,7 @@ function advect_velocities!(Vx, Vy, Vx_new, Vy_new, Vyx, Vxy, Δt, dx, dy, nx, n
     set_boundary_cells!(Vx, Vy, nx, ny)
     _dx, _dy = 1.0 / dx, 1.0 / dy
 
-    @parallel (1:nx, 1:ny+1) interp_corners!(Vyx, Vy)
-    @parallel (1:nx+1, 1:ny) interp_corners!(Vxy, Vx)
-
-    # Vx: 
-    @parallel (1:nx+1, 1:ny) advect_upwind!(Vx_new, Vx, Vx, Vyx, Δt, _dx, _dy)
-
-    # Vy:
-    @parallel (1:nx, 1:ny+1) advect_upwind!(Vy_new, Vy, Vxy, Vy, Δt, _dx, _dy)
+    @parallel (1:nx+1, 1:ny+1) advect!(Vx, Vy, Vx_new, Vy_new, Δt, _dx, _dy, nx, ny)
     return nothing
 end
 
