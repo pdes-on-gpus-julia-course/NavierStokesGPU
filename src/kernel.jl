@@ -133,7 +133,7 @@ end
 end
 
 # velocity advection, first order upwind
-function advect_velocities!(Vx, Vy, Vx_new, Vy_new, Vyx, Vxy, Δt, dx, dy, nx, ny)
+function advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, dx, dy, nx, ny)
     set_boundary_cells!(Vx, Vy, nx, ny)
     _dx, _dy = 1.0 / dx, 1.0 / dy
 

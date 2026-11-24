@@ -68,9 +68,6 @@ include("kernel.jl")
     Vxe  = @zeros(nx+3, ny+2)
     Vye  = @zeros(nx+2, ny+3)
 
-    # velocities interpolated to the faces of the other component
-    Vyx  = @zeros(nx+3, ny+2)   # y-velocity on the x-faces
-    Vxy  = @zeros(nx+2, ny+3)   # x-velocity on the interior y-faces
     # water volume fractions of the faces, zero on the walls
     ωx   = @zeros(nx+1, ny)
     ωy   = @zeros(nx, ny+1)
@@ -106,7 +103,7 @@ include("kernel.jl")
         Vy, Vy_new = Vy_new, Vy
         
         # velocity advection, first order upwind
-        advect_velocities!(Vx, Vy, Vx_new, Vy_new, Vyx, Vxy, Δt, dx, dy, nx, ny)
+        advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, dx, dy, nx, ny)
         # swap old and new velocity
         Vx, Vx_new = Vx_new, Vx
         Vy, Vy_new = Vy_new, Vy
@@ -189,9 +186,6 @@ function bench_kernels(nx=1024, ny=1024)
     Vxe  = @zeros(nx+3, ny+2)
     Vye  = @zeros(nx+2, ny+3)
 
-    # velocities interpolated to the faces of the other component
-    Vyx  = @zeros(nx+3, ny+2)   # y-velocity on the x-faces
-    Vxy  = @zeros(nx+2, ny+3)   # x-velocity on the interior y-faces
     # water volume fractions of the faces, zero on the walls
     ωx   = @zeros(nx+1, ny)
     ωy   = @zeros(nx, ny+1)
@@ -229,9 +223,9 @@ function bench_kernels(nx=1024, ny=1024)
     teff_diff = (2 * n_vx + 2 * n_vy) * elem_bytes / t_diff / 1e9
 
     # 2. Advection: necessary = read Vx, Vy + write Vx, Vy
-    advect_velocities!(Vx, Vy, Vx_new, Vy_new, Vyx, Vxy, Δt, dx, dy, nx, ny)
+    advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, dx, dy, nx, ny)
     @synchronize
-    t_adv = @belapsed (advect_velocities!($Vx, $Vy, $Vx_new, $Vy_new, $Vyx, $Vxy, $Δt, $dx, $dy, $nx, $ny); @synchronize)
+    t_adv = @belapsed (advect_velocities!($Vx, $Vy, $Vx_new, $Vy_new, $Δt, $dx, $dy, $nx, $ny); @synchronize)
     teff_adv = (2 * n_vx + 2 * n_vy) * elem_bytes / t_adv / 1e9
 
     # 3. Residual & step: necessary = 7 reads (P, DP, QP, ωx, ωy, Vx, Vy) + 4 writes (P_new, RP, ZP, DP_new)
