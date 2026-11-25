@@ -18,17 +18,17 @@ else
     @init_parallel_stencil(Threads, Float64, 2, inbounds=true)
 end
 
+include("geometry.jl")
 include("visualization.jl")
 include("kernel.jl")
 include("kernel_baseline.jl")
 
-@views function navier_stokes_2d( nx=256, ny=128, do_visu=true)
+# default argument: pass a cylinder with center slightly off the centerline to trigger shedding.
+@views function navier_stokes_2d(nx=256, ny=128, do_visu=true; geometry=Cylinder(1.0, (-5., 0.05)))
+                                  
     # physics
     lx   = 20.0     # domain length
     ly   = 10.0     # domain height
-    ri   = 1.0      # cylinder radius
-    xi   = -lx / 4  # cylinder centre x
-    yi   = 0.05     # cylinder centre y, slightly off the centreline to trigger vortex shedding
     η    = 1e-3     # fluid viscosity, density ρ = 1
     f    = 1.0      # pressure gradient in the x direction
     Pin  = f * lx   # inlet pressure
@@ -73,15 +73,8 @@ include("kernel_baseline.jl")
     # vorticity in the interior vertices and velocity magnitude in cell centres
     Ωz   = @zeros(nx-1, ny-1)
     Vc   = @zeros(nx, ny)
-    # face fractions outside of the cylinder, from the half-chords of the cylinder along the faces
-    hx = @zeros(nx + 1)
-    hy = @zeros(ny + 1)
-    @. hx = sqrt(max(ri^2 - (xv - xi)^2, 0))
-    @. hy = sqrt(max(ri^2 - (yv - yi)^2, 0))
-    @. ωx = 1 - max(min(yc' + dy / 2, yi + hx) - max(yc' - dy / 2, yi - hx), 0) / dy
-    @. ωy = 1 - max(min(xc + dx / 2, xi + hy') - max(xc - dx / 2, xi - hy'), 0) / dx
-    @. ωy[:, 1]   = 0
-    @. ωy[:, end] = 0
+    # face fractions outside of the geometry, from the half-chords of the geometry along the faces
+    compute_fractions!(ωx, ωy, geometry, xc, yc, xv, yv, dx, dy)
     # preconditioner: 2 / Gershgorin row sum of the weighted Poisson operator, scaled by Δt in the iterations
     # zero in the cells completely covered by the cylinder
     @. QP = (ωx[1:end-1, :] + ωx[2:end, :]) / dx^2 + (ωy[:, 1:end-1] + ωy[:, 2:end]) / dy^2
@@ -90,7 +83,7 @@ include("kernel_baseline.jl")
     @. P = Pin + (Pout - Pin) * (xc + lx / 2) / lx + 0 * yc'
     # initialise figure and visualisation
     if do_visu 
-        fig, plt, anim = init_viz(xc, yc, xv, yv, Array(Vc), Array(Ωz), Array(P), xi, yi, ri)
+        fig, plt, anim = init_viz(xc, yc, xv, yv, Array(Vc), Array(Ωz), Array(P), geometry)
     end
     # time loop
     t = 0.0
