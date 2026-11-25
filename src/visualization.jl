@@ -45,24 +45,28 @@ function plot_geometry!(ax, geom::Airfoil)
     theta = deg2rad(geom.angle_deg)
     
     nx_pts = 100
-    x_coords = range(0, chord, length=nx_pts)
+    t_vals = range(0.0, 1.0, length=nx_pts)
     upper_pts = Point2f[]
     lower_pts = Point2f[]
     
-    for xc_coord in x_coords
+    for t in t_vals
+        xc_coord = t # Normalized chord coordinate (0 to 1)
+        
         yt_half = 0.5946 * (0.2969 * sqrt(max(xc_coord, 0.0)) - 
                             0.1260 * xc_coord - 
                             0.3516 * xc_coord^2 + 
                             0.2843 * xc_coord^3 - 
                             0.1036 * xc_coord^4) * chord
         
-        # Upper and lower surface local coordinates
-        xu, yu = xc_coord, yt_half
-        xl, yl = xc_coord, -yt_half
+        # Physical local coordinates scaled by chord
+        xu, yu = t * chord, yt_half
+        xl, yl = t * chord, -yt_half
         
-        # Rotate and translate
+        # Rotate and translate upper surface
         push!(upper_pts, Point2f(x_off + xu * cos(theta) - yu * sin(theta),
                                  y_off + xu * sin(theta) + yu * cos(theta)))
+        
+        # Rotate and translate lower surface
         push!(lower_pts, Point2f(x_off + xl * cos(theta) - yl * sin(theta),
                                  y_off + xl * sin(theta) + yl * cos(theta)))
     end
