@@ -1,31 +1,27 @@
 # kernel.jl
 
-@parallel_indices (ix, iy) function copy_to_ext!(V_ext, V)
-    V_ext[ix + 1, iy + 1] = V[ix, iy]
-    return nothing
-end
-
-# left and right: Neumann boundary conditions
-@parallel_indices (iy) function boundary_lr_ext!(V)
-    V[1, iy+1]   = V[2, iy+1]
-    V[end, iy+1] = V[end-1, iy+1]
-    return nothing
-end
-
-# top and bot Walls: No slip
-@parallel_indices (ix) function boundary_tb_noslip!(V)
-    V[ix+1, 1]   = -V[ix+1, 2]
-    V[ix+1, end] = -V[ix+1, end-1]
+@parallel_indices (i) function enforce_boundary!(V, V2, nx, ny)
+    if(i<=ny)
+        # left and right: Neumann boundary conditions
+        V[1, i+1]   = V[2, i+1]
+        V[end, i+1] = V[end-1, i+1]
+        V2[1, i+1]   = V2[2, i+1]
+        V2[end, i+1] = V2[end-1, i+1]
+    end
+    if(i<=nx)
+        # top and bot Walls: No slip
+        V[i+1, 1]   = -V[i+1, 2]
+        V[i+1, end] = -V[i+1, end-1]
+        
+        V2[i+1, 1]   = -V2[i+1, 2]
+        V2[i+1, end] = -V2[i+1, end-1]
+    end
     return nothing
 end
 
 # enforce boundary conditions on the grid
 function set_boundary_cells!(Vx, Vy, nx, ny)
-    @parallel (1:ny)          boundary_lr_ext!(Vx)
-    @parallel (1:nx+1)          boundary_tb_noslip!(Vx)
-
-    @parallel (1:ny+1)          boundary_lr_ext!(Vy)
-    @parallel (1:nx)          boundary_tb_noslip!(Vy)
+    @parallel (2:max(nx,ny)+1)        enforce_boundary!(Vx, Vy, nx+1, ny+1)   
     return nothing
 end
 

@@ -73,8 +73,10 @@ include("kernel.jl")
     Ωz   = @zeros(nx-1, ny-1)
     Vc   = @zeros(nx, ny)
     # face fractions outside of the cylinder, from the half-chords of the cylinder along the faces
-    hx = @. sqrt(max(ri^2 - (xv - xi)^2, 0))
-    hy = @. sqrt(max(ri^2 - (yv - yi)^2, 0))
+    hx = @zeros(nx + 1)
+    hy = @zeros(ny + 1)
+    @. hx = sqrt(max(ri^2 - (xv - xi)^2, 0))
+    @. hy = sqrt(max(ri^2 - (yv - yi)^2, 0))
     @. ωx = 1 - max(min(yc' + dy / 2, yi + hx) - max(yc' - dy / 2, yi - hx), 0) / dy
     @. ωy = 1 - max(min(xc + dx / 2, xi + hy') - max(xc - dx / 2, xi - hy'), 0) / dx
     @. ωy[:, 1]   = 0
@@ -193,8 +195,10 @@ function bench_kernels(nx=1024, ny=1024)
     Ωz   = @zeros(nx-1, ny-1)
     Vc   = @zeros(nx, ny)
     # face fractions outside of the cylinder, from the half-chords of the cylinder along the faces
-    hx = @. sqrt(max(ri^2 - (xv - xi)^2, 0))
-    hy = @. sqrt(max(ri^2 - (yv - yi)^2, 0))
+    hx = @zeros(nx + 1)
+    hy = @zeros(ny + 1)
+    @. hx = sqrt(max(ri^2 - (xv - xi)^2, 0))
+    @. hy = sqrt(max(ri^2 - (yv - yi)^2, 0))
     @. ωx = 1 - max(min(yc' + dy / 2, yi + hx) - max(yc' - dy / 2, yi - hx), 0) / dy
     @. ωy = 1 - max(min(xc + dx / 2, xi + hy') - max(xc - dx / 2, xi - hy'), 0) / dx
     @. ωy[:, 1]   = 0
@@ -240,11 +244,17 @@ function bench_kernels(nx=1024, ny=1024)
     t_corr = @belapsed (correct_velocities!($Vx, $Vy, $P, $ωx, $ωy, $Pin, $Pout, $Δt, $dx, $dy, $nx, $ny); @synchronize)
     teff_corr = (4 * n_vx + 4 * n_vy) * elem_bytes / t_corr / 1e9
 
+    set_boundary_cells!(Vx, Vy, nx, ny)
+    t_boundary = @belapsed (set_boundary_cells!($Vx, $Vy, $nx, $ny); @synchronize)
+    teff_bound = (4 * nx + 4 * ny) * elem_bytes / t_boundary / 1e9
+    
     @printf("Benchmark on %d × %d grid (%s):\n", nx, ny, eltype(P))
     @printf("diffuse_velocities! : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_diff * 1e3, teff_diff)
     @printf("advect_velocities!  : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_adv  * 1e3, teff_adv)
     @printf("residual_and_step!  : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_res  * 1e3, teff_res)
     @printf("correct_velocities! : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_corr * 1e3, teff_corr)
+    @printf("set_boundary_cells! : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_boundary * 1e3, teff_bound)
 end
+
 
 end # module NavierStokesGPU
