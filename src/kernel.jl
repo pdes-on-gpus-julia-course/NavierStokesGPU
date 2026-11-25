@@ -21,7 +21,7 @@ end
 
 # enforce boundary conditions on the grid
 function set_boundary_cells!(Vx, Vy, nx, ny)
-    @parallel (2:max(nx,ny)+1)        enforce_boundary!(Vx, Vy, nx+1, ny+1)   
+    @parallel (1:max(nx,ny)+1)        enforce_boundary!(Vx, Vy, nx+1, ny+1)   
     return nothing
 end
 
@@ -188,7 +188,7 @@ end
     return rp
 end
 
-# Regular iterations (iter % ndrel != 0): fuses RP, ZP, and DP in one pass
+# Regular iterations (iter % ndrel != 0): fuses RP, ZP, and DP in one pass. 
 @parallel_indices (ix, iy) function residual_and_step!(
     RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β
     )
@@ -197,6 +197,16 @@ end
 
     RP[ix, iy] = rp
     ZP[ix, iy] = zp
+    DP_new[ix, iy] = DP[ix, iy] * β + zp
+    return nothing
+end
+
+# Fast regular iterations without convergence check (iter % ndrel != 0): rp and zp stay strictly in registers
+@parallel_indices (ix, iy) function residual_fast!(
+    DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β
+)
+    rp = fused_residue(P, P_new, DP, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, ix, iy)
+    zp = QP[ix, iy] * rp / Δt
     DP_new[ix, iy] = DP[ix, iy] * β + zp
     return nothing
 end
@@ -235,6 +245,15 @@ function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx
 
         # call different functions depending if the damping factor β is updated or not
         if iter % ndrel == 0
+            # as ZP_old was never calculated, a double iteration is necessary here, first update ZP
+            @parallel (1:nx, 1:ny) residual_and_step!(
+                RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β
+            )
+            # Swap old and new pressure and DP
+            P, P_new = P_new, P
+            DP, DP_new = DP_new, DP
+
+            # Now run the second iteration, and prepare for update of damping factor
             @parallel (1:nx, 1:ny) residual_update_damping!(
                 RP, ZP, ZP0, DP, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β
             )
@@ -256,20 +275,12 @@ function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx
 
             @parallel (1:nx, 1:ny) update_dp!(DP, ZP, β)
         else
-            @parallel (1:nx, 1:ny) residual_and_step!(
-                RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β
-            )
+            @parallel (1:nx, 1:ny) residual_fast!(DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β)
             # Swap old and new pressure and DP
             P, P_new = P_new, P
             DP, DP_new = DP_new, DP
-            
-            if iter % nchck == 0
-                err = maximum(abs, RP)
-                if err < εtol
-                    @printf("  converged in %.1f × N iterations\n", iter / nx)
-                    break
-                end
-            end
+
+            # No check for convergence in normal iteration
         end
     end
 end

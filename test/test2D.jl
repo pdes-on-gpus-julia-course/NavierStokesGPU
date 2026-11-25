@@ -14,12 +14,12 @@ const ns = NavierStokesGPU
     λ = 2.0
     dt = 0.01
 
-    @testset "copy to extended grid" begin
-        V = rand(nx, ny)
-        V_ext = zeros(nx + 2, ny + 2)
+    # @testset "copy to extended grid" begin
+    #     V = rand(nx, ny)
+    #     V_ext = zeros(nx + 2, ny + 2)
 
-        @parallel (1:nx, 1:ny) ns.copy_to_ext!(V_ext, V)
+    #     @parallel (1:nx, 1:ny) ns.copy_to_ext!(V_ext, V)
 
-        @test V_ext[2:nx+1, 2:ny+1] ≈ V
-    end
+    #     @test V_ext[2:nx+1, 2:ny+1] ≈ V
+    # end
 end

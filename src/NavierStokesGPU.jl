@@ -38,8 +38,8 @@ include("kernel_baseline.jl")
     nvis  = 20
     εtol  = 1e-6
     niter = 50nx
-    nchck = 1nx
     ndrel = 10
+    nchck = 2ndrel
     nlog = 10
     β = 0.8
     # preprocessing
@@ -90,7 +90,7 @@ include("kernel_baseline.jl")
     @. P = Pin + (Pout - Pin) * (xc + lx / 2) / lx + 0 * yc'
     # initialise figure and visualisation
     if do_visu 
-        fig, plt, anim = init_viz(xc, yc, xv, yv, Vc, Ωz, P, xi, yi, ri)
+        fig, plt, anim = init_viz(xc, yc, xv, yv, Array(Vc), Array(Ωz), Array(P), xi, yi, ri)
     end
     # time loop
     t = 0.0
@@ -234,6 +234,12 @@ function bench_kernels(nx=1024, ny=1024)
     t_res = @belapsed (@parallel (1:$nx, 1:$ny) residual_and_step!($RP, $ZP, $DP, $DP_new, $QP, $P, $P_new, $ωx, $ωy, $Vx, $Vy, $Pin, $Pout, $α, $Δt, $_dx, $_dy, $_dx_half, $β); @synchronize)
     teff_res = (11 * n_p) * elem_bytes / t_res / 1e9
 
+    # Residual fast: necessary = 7 reads (P, DP, QP, ωx, ωy, Vx, Vy) + 2 writes (P_new, DP_new)
+    @parallel (1:nx, 1:ny) residual_fast!(DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β)
+    @synchronize
+    t_res_fast = @belapsed (@parallel (1:$nx, 1:$ny) residual_fast!($DP, $DP_new, $QP, $P, $P_new, $ωx, $ωy, $Vx, $Vy, $Pin, $Pout, $α, $Δt, $_dx, $_dy, $_dx_half, $β); @synchronize)
+    teff_res_fast = (9 * n_p) * elem_bytes / t_res_fast / 1e9
+    
     # Velocity correction: necessary = read (Vx, P, ωx) + write Vx, read (Vy, P, ωy) + write Vy
     correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny)
     @synchronize
@@ -252,6 +258,7 @@ function bench_kernels(nx=1024, ny=1024)
     @printf("diffuse_velocities! : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_diff * 1e3, teff_diff)
     @printf("advect_velocities!  : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_adv  * 1e3, teff_adv)
     @printf("residual_and_step!  : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_res  * 1e3, teff_res)
+    @printf("residual_fast!  : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_res_fast  * 1e3, teff_res_fast)
     @printf("correct_velocities! : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_corr * 1e3, teff_corr)
     @printf("set_boundary_cells! : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_boundary * 1e3, teff_bound)
     @printf("diffuse_and_advect_velocities! : %7.3f ms  |  T_eff: %6.2f GB/s\n", t_diff_adv * 1e3, teff_diff_adv)
