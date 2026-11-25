@@ -35,27 +35,12 @@ function compute_timestep(Vx, Vy, dx, dy, η, f)
     return min(Δta, Δtd, Δtf)
 end
 
-# velocity diffusion step
-# perform 𝑽* = 𝑽_n + Δ𝑡*𝜂*Δ𝑽_𝑛
-@parallel_indices (ix, iy) function diffuse_v!(V, V_new, Δt, η, _dx2, _dy2)
-    gx = ix + 1
-    gy = iy + 1
-    d2x = (V[gx + 1, gy] - 2.0 * V[gx, gy] + V[gx - 1, gy]) * _dx2
-    d2y = (V[gx, gy + 1] - 2.0 * V[gx, gy] + V[gx, gy - 1]) * _dy2
-    V_new[gx, gy] = V[gx, gy] + Δt * η * (d2x + d2y)
-    return nothing
-end
-
-# explicit Euler step of the viscous term
-function diffuse_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny)
-    set_boundary_cells!(Vx, Vy, nx, ny)
-    _dx2, _dy2 = 1.0 / dx^2, 1.0 / dy^2
-    @parallel (1:nx+1, 1:ny) diffuse_v!(Vx, Vx_new, Δt, η, _dx2, _dy2)
-    @parallel (1:nx, 1:ny+1) diffuse_v!(Vy, Vy_new, Δt, η, _dx2, _dy2)
-    return nothing
-end
-
-@parallel_indices (ix, iy) function advect!(Vx, Vy, Vx_new, Vy_new, Δt, _dx, _dy, nx, ny)
+# Integrated diffusion + upwind advection step:
+# V** = V_n + Δt * (η * ΔV_n - (V_n ⋅ ∇) V_n)
+# Note: in original version, advection acted on diffused velocity, while both are simultaneously applied here.
+@parallel_indices (ix, iy) function diffuse_and_advect!(
+    Vx, Vy, Vx_new, Vy_new, Δt, η, _dx, _dy, _dx2, _dy2, nx, ny
+)
     gx = ix + 1
     gy = iy + 1
 
@@ -72,11 +57,15 @@ end
         vy_s = Vy[gx, gy - 1]
         vy_n = Vy[gx, gy + 1]
 
-        # Perform interpolation on the staggered grid
+        # Diffusion using the 5-point stencil already in registers
+        diff_x = η * ((vx_e - 2.0 * vx_c + vx_w) * _dx2 + (vx_n - 2.0 * vx_c + vx_s) * _dy2)
+        diff_y = η * ((vy_e - 2.0 * vy_c + vy_w) * _dx2 + (vy_n - 2.0 * vy_c + vy_s) * _dy2)
+
+        # Staggered velocity interpolation
         vyx = 0.25 * (vy_c + vy_e + vy_n + Vy[gx + 1, gy + 1])
         vxy = 0.25 * (vx_c + vx_e + vx_n + Vx[gx + 1, gy + 1])
 
-        # non-conservative form (V⋅∇)V, explicit upwind branch per sign
+        # First-order upwind advection: (V ⋅ ∇)V
         dux_x = vx_c > 0.0 ? (vx_c - vx_w) : (vx_e - vx_c)
         dux_y = vyx  > 0.0 ? (vx_c - vx_s) : (vx_n - vx_c)
         adv_x = vx_c * dux_x * _dx + vyx * dux_y * _dy
@@ -85,8 +74,8 @@ end
         duy_y = vy_c > 0.0 ? (vy_c - vy_s) : (vy_n - vy_c)
         adv_y = vxy * duy_x * _dx + vy_c * duy_y * _dy
 
-        Vx_new[gx, gy] = vx_c - Δt * adv_x
-        Vy_new[gx, gy] = vy_c - Δt * adv_y
+        Vx_new[gx, gy] = vx_c + Δt * (diff_x - adv_x)
+        Vy_new[gx, gy] = vy_c + Δt * (diff_y - adv_y)
 
     elseif iy <= ny # last column of Vx (ix == nx + 1)
         vx_c = Vx[gx, gy]
@@ -98,13 +87,14 @@ end
         vy_c = Vy[gx, gy]
         vy_n = Vy[gx, gy + 1]
 
-        vyx = 0.5 * (vy_c + vy_n)
+        diff_x = η * ((vx_e - 2.0 * vx_c + vx_w) * _dx2 + (vx_n - 2.0 * vx_c + vx_s) * _dy2)
 
+        vyx   = 0.5 * (vy_c + vy_n)
         dux_x = vx_c > 0.0 ? (vx_c - vx_w) : (vx_e - vx_c)
         dux_y = vyx  > 0.0 ? (vx_c - vx_s) : (vx_n - vx_c)
         adv_x = vx_c * dux_x * _dx + vyx * dux_y * _dy
 
-        Vx_new[gx, gy] = vx_c - Δt * adv_x
+        Vx_new[gx, gy] = vx_c + Δt * (diff_x - adv_x)
 
     elseif ix <= nx # last row of Vy (iy == ny + 1)
         vx_c = Vx[gx, gy]
@@ -116,27 +106,29 @@ end
         vy_s = Vy[gx, gy - 1]
         vy_n = Vy[gx, gy + 1]
 
-        vxy = 0.5 * (vx_c + vx_e)
+        diff_y = η * ((vy_e - 2.0 * vy_c + vy_w) * _dx2 + (vy_n - 2.0 * vy_c + vy_s) * _dy2)
 
+        vxy   = 0.5 * (vx_c + vx_e)
         duy_x = vxy  > 0.0 ? (vy_c - vy_w) : (vy_e - vy_c)
         duy_y = vy_c > 0.0 ? (vy_c - vy_s) : (vy_n - vy_c)
         adv_y = vxy * duy_x * _dx + vy_c * duy_y * _dy
 
-        Vy_new[gx, gy] = vy_c - Δt * adv_y
+        Vy_new[gx, gy] = vy_c + Δt * (diff_y - adv_y)
     end
 
     return nothing
 end
 
-# velocity advection, first order upwind
-function advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, dx, dy, nx, ny)
+function diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny)
     set_boundary_cells!(Vx, Vy, nx, ny)
-    _dx, _dy = 1.0 / dx, 1.0 / dy
+    _dx, _dy   = 1.0 / dx, 1.0 / dy
+    _dx2, _dy2 = 1.0 / dx^2, 1.0 / dy^2
 
-    @parallel (1:nx+1, 1:ny+1) advect!(Vx, Vy, Vx_new, Vy_new, Δt, _dx, _dy, nx, ny)
+    @parallel (1:nx+1, 1:ny+1) diffuse_and_advect!(
+        Vx, Vy, Vx_new, Vy_new, Δt, η, _dx, _dy, _dx2, _dy2, nx, ny
+    )
     return nothing
 end
-
 
 # Locally calculate pressure, update fluid fluxes, then update pressure and residual
 # Inline functions are used here to match the intuitive flux formulation,
