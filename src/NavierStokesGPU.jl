@@ -24,7 +24,7 @@ include("kernel.jl")
 include("kernel_baseline.jl")
 
 # default argument: pass a cylinder with center slightly off the centerline to trigger shedding.
-@views function navier_stokes_2d(nx=256, ny=128, do_visu=true; geometry=Cylinder(1.0, (-5., 0.05)))
+@views function navier_stokes_2d(;nx=256, ny=128, nt=300, do_visu=true, geometry=Cylinder(1.0, (-5., 0.05)))
                                   
     # physics
     lx   = 20.0     # domain length
@@ -34,7 +34,6 @@ include("kernel_baseline.jl")
     Pin  = f * lx   # inlet pressure
     Pout = 0.0      # outlet pressure
     # numerics
-    nt    = 300
     nvis  = 20
     εtol  = 1e-6
     niter = 50nx
@@ -126,7 +125,9 @@ include("kernel_baseline.jl")
         end
     end
     if do_visu save_viz(anim, filename="out/navier_stokes_2d.mp4") end
-    return
+    Vc, Vx, Vy = Array(Vc), Array(Vx[2:end-1,2:end-1]), Array(Vy[2:end-1,2:end-1])
+    @. Vc = sqrt((0.5 * (Vx[1:end-1, :] + Vx[2:end, :]))^2 + (0.5 * (Vy[:, 1:end-1] + Vy[:, 2:end]))^2)
+    return Vc
 end
 
 # Measure the execution time of indiviual kernels.
