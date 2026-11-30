@@ -121,7 +121,7 @@ include("kernel_baseline.jl")
                 it, t, Δt, max_v, max_θ̇)
         end
         # update figures
-        if do_visu && it % nvis == 0 || it == nt
+        if do_visu && (it % nvis == 0 || it == nt)
             update_viz!(plt, anim, Array(Vc), Array(Ωz), Array(P), Array(Vx[2:end-1,2:end-1]), Array(Vy[2:end-1,2:end-1]), dx, dy)
         end
     end

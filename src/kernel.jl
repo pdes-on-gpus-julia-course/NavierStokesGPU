@@ -22,6 +22,8 @@ end
 # enforce boundary conditions on the grid
 function set_boundary_cells!(Vx, Vy, nx, ny)
     @parallel (1:max(nx,ny)+1)        enforce_boundary!(Vx, Vy, nx+1, ny+1)   
+    Vy[:,2] .= 0.0
+    Vy[:,end-1] .= 0.0
     return nothing
 end
 
