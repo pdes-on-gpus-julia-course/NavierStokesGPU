@@ -50,15 +50,12 @@ end
 
 @parallel_indices (ix, iy) function compute_cylinder_y!(ωy, xc, yv, xi, yi, ri, dx)
     if ix <= size(ωy, 1) && iy <= size(ωy, 2)
-        if iy == 1 || iy == size(ωy, 2)
-            ωy[ix, iy] = 0.0
-        else
-            x = xc[ix]
-            y = yv[iy]
-            hy = sqrt(max(ri^2 - (y - yi)^2, 0.0))
-            overlap = max(min(x + dx / 2, xi + hy) - max(x - dx / 2, xi - hy), 0.0)
-            ωy[ix, iy] = 1.0 - overlap / dx
-        end
+        x = xc[ix]
+        y = yv[iy]
+        hy = sqrt(max(ri^2 - (y - yi)^2, 0.0))
+        overlap = max(min(x + dx / 2, xi + hy) - max(x - dx / 2, xi - hy), 0.0)
+        ωy[ix, iy] = 1.0 - overlap / dx
+        
     end
     return nothing
 end
@@ -85,15 +82,11 @@ end
 
 @parallel_indices (ix, iy) function compute_ellipse_y!(ωy, xc, yv, rx, ry, cos_t, sin_t, x_off, y_off)
     if ix <= size(ωy, 1) && iy <= size(ωy, 2)
-        if iy == 1 || iy == size(ωy, 2)
-            ωy[ix, iy] = 0.0
-        else
-            x = xc[ix]
-            y = yv[iy]
-            xt =  (x - x_off) * cos_t + (y - y_off) * sin_t
-            yt = -(x - x_off) * sin_t + (y - y_off) * cos_t
-            ωy[ix, iy] = ((xt / rx)^2 + (yt / ry)^2 <= 1.0) ? 0.0 : 1.0
-        end
+        x = xc[ix]
+        y = yv[iy]
+        xt =  (x - x_off) * cos_t + (y - y_off) * sin_t
+        yt = -(x - x_off) * sin_t + (y - y_off) * cos_t
+        ωy[ix, iy] = ((xt / rx)^2 + (yt / ry)^2 <= 1.0) ? 0.0 : 1.0
     end
     return nothing
 end
@@ -123,15 +116,11 @@ end
 
 @parallel_indices (ix, iy) function compute_rectangle_y!(ωy, xc, yv, w, h, cos_t, sin_t, x_off, y_off)
     if ix <= size(ωy, 1) && iy <= size(ωy, 2)
-        if iy == 1 || iy == size(ωy, 2)
-            ωy[ix, iy] = 0.0
-        else
-            x = xc[ix]
-            y = yv[iy]
-            xt =  (x - x_off) * cos_t + (y - y_off) * sin_t
-            yt = -(x - x_off) * sin_t + (y - y_off) * cos_t
-            ωy[ix, iy] = (abs(xt) <= w / 2.0 && abs(yt) <= h / 2.0) ? 0.0 : 1.0
-        end
+        x = xc[ix]
+        y = yv[iy]
+        xt =  (x - x_off) * cos_t + (y - y_off) * sin_t
+        yt = -(x - x_off) * sin_t + (y - y_off) * cos_t
+        ωy[ix, iy] = (abs(xt) <= w / 2.0 && abs(yt) <= h / 2.0) ? 0.0 : 1.0
     end
     return nothing
 end
@@ -175,13 +164,9 @@ end
 
 @parallel_indices (ix, iy) function compute_airfoil_y!(ωy, xc, yv, chord, cos_t, sin_t, x_off, y_off)
     if ix <= size(ωy, 1) && iy <= size(ωy, 2)
-        if iy == 1 || iy == size(ωy, 2)
-            ωy[ix, iy] = 0.0
-        else
-            x = xc[ix]
-            y = yv[iy]
-            ωy[ix, iy] = naca0012_inside(x, y, chord, cos_t, sin_t, x_off, y_off) ? 0.0 : 1.0
-        end
+        x = xc[ix]
+        y = yv[iy]
+        ωy[ix, iy] = naca0012_inside(x, y, chord, cos_t, sin_t, x_off, y_off) ? 0.0 : 1.0
     end
     return nothing
 end
@@ -214,8 +199,5 @@ function compute_fractions!(ωx, ωy, geom::CompoundShape, xc, yc, xv, yv, dx, d
         @. ωx = min(ωx, ωx_temp)
         @. ωy = min(ωy, ωy_temp)
     end
-
-    @. ωy[:, 1]   = 0.0
-    @. ωy[:, end] = 0.0
     return nothing
 end

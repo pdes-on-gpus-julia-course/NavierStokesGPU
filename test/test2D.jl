@@ -1,10 +1,14 @@
 using Test
 using NavierStokesGPU
 using ParallelStencil
+using ImplicitGlobalGrid
+using MPI
+using JLD2
 
 @init_parallel_stencil(Threads, Float64, 2, inbounds=true)
 
 const NS = NavierStokesGPU
+MPI.Init()
 
 @testset "2D Kernel tests" begin
 
@@ -17,40 +21,40 @@ const NS = NavierStokesGPU
     geometry=NS.Cylinder(1.0, (-5., 0.05)) # r, center: (x,y)
     dx, dy = lx / nx, ly / ny
 
+    
+    comm = MPI.COMM_WORLD
+    bnd = (true, true, true, true)
+
     xc = LinRange(-lx/2+dx/2, lx/2-dx/2, nx)
     yc = LinRange(-ly/2+dy/2, ly/2-dy/2, ny)
     xv = LinRange(-lx/2, lx/2, nx+1)
     yv = LinRange(-ly/2, ly/2, ny+1)
 
-    P    = @zeros(nx, ny)     # pressure
-    P_new = @zeros(nx, ny)    # temporary pressure storage during computation
+    P    = @zeros(nx+2, ny+2)     # pressure
+    P_new = @zeros(nx+2, ny+2)    # temporary pressure storage during computation
     Vx   = @zeros(nx+3, ny+2)   # x-velocity, boundary faces included: inflow and outflow
     Vy   = @zeros(nx+2, ny+3)   # y-velocity, zero on the walls
     Vx_new   = @zeros(nx+3, ny+2)   # temporary storage
     Vy_new   = @zeros(nx+2, ny+3)   # temporary storage
-    DP   = @zeros(nx, ny)     # pressure search vector
-    DP_new  = @zeros(nx, ny)  # pressure search vector, temporary storage during computation
+    DP   = @zeros(nx+2, ny+2)     # pressure search vector
+    DP_new  = @zeros(nx+2, ny+2)  # pressure search vector, temporary storage during computation
     RP   = @zeros(nx, ny)     # continuity residual
     ZP   = @zeros(nx, ny)     # preconditioned residual
     ZP0  = @zeros(nx, ny)     # preconditioned residual history
     QP   = @zeros(nx, ny)     # preconditioner
     θ̇    = @zeros(nx, ny)     # velocity divergence
-    # velocities extended with ghost cells: zero gradient at the inlet and outlet, no slip at the walls
-    Vxe  = @zeros(nx+3, ny+2)
-    Vye  = @zeros(nx+2, ny+3)
 
     # water volume fractions of the faces, zero on the walls
     ωx   = @zeros(nx+1, ny)
     ωy   = @zeros(nx, ny+1)
     # vorticity in the interior vertices and velocity magnitude in cell centres
-    Ωz   = @zeros(nx-1, ny-1)
+    # Ωz   = @zeros(nx, ny)
     Vc   = @zeros(nx, ny)
-
 
     Vx = fill(2.0, nx + 3, ny + 2)
     Vy = fill(4.0, nx + 2, ny + 3)
 
-    Δt = NS.compute_timestep(Vx, Vy, dx, dy, η, f)
+    Δt = NS.compute_timestep(Vx, Vy, dx, dy, η, f, comm)
 
     Δta = min(dx / 2.0, dy / 4.0) / 2.1
     Δtd = min(dx, dy)^2 / η / 4.1
@@ -63,7 +67,7 @@ const NS = NavierStokesGPU
     Vx = rand(nx + 3, ny + 2)
     Vy = rand(nx + 2, ny + 3)
 
-    NS.set_boundary_cells!(Vx, Vy, nx, ny)
+    NS.set_boundary_cells!(Vx, Vy, nx, ny, bnd)
 
     # Left and right Neumann conditions for Vx
     @test Vx[1, 2:ny+1] ≈ Vx[2, 2:ny+1]
@@ -77,19 +81,23 @@ const NS = NavierStokesGPU
     @test Vy[1, 2:ny+2] ≈ Vy[2, 2:ny+2]
     @test Vy[end, 2:ny+2] ≈ Vy[end-1, 2:ny+2]
 
-    # Top and bottom no-slip conditions for Vy
-    # @test Vy[2:nx+1, 1] ≈ -Vy[2:nx+1, 2]
-    # @test Vy[2:nx+1, end] ≈ -Vy[2:nx+1, end-1]
+    # Top and bottom wall vy=0
+    @test all(≈(0.0), Vy[2:nx+1, 2])
+    @test all(≈(0.0), Vy[2:nx+1, end-1])
 
     # test geometry calculations
     # cylinder with no radius
     NS.compute_fractions!(ωx, ωy, NS.Cylinder(0.0, (-5.0, 0.05)), xc, yc, xv, yv, dx, dy)
+    bnd[3] && (ωy[:, 1]   .= 0.0)
+    bnd[4] && (ωy[:, end] .= 0.0)
     @test all(==(1.0), ωx)                             # r = 0: nothing is blocked
     @test all(==(1.0), ωy[:, 2:end-1])
     @test all(==(0.0), ωy[:, [1, end]])
 
     # cylinder r=1.0
     NS.compute_fractions!(ωx, ωy, NS.Cylinder(1.0, (-5.0, 0.05)), xc, yc, xv, yv, dx, dy)
+    bnd[3] && (ωy[:, 1]   .= 0.0)
+    bnd[4] && (ωy[:, end] .= 0.0)
     @test all(0 .<= ωx .<= 1) && all(0 .<= ωy .<= 1)
     area_x = dx * dy * sum(1 .- ωx)
     area_y = dx * dy * sum(1 .- ωy[:, 2:end-1])
@@ -104,7 +112,7 @@ const NS = NavierStokesGPU
     Vy .= 0.0
     
     NS.diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, 1e-3,
-                                          η, dx, dy, nx, ny)
+                                          η, dx, dy, nx, ny, bnd)
     @test all(≈(2.0), Vx_new[2:end-1, 3:end-2])
     @test maximum(abs, Vy_new[2:end-1, 3:end-2]) < 1e-14
     
@@ -117,22 +125,18 @@ const NS = NavierStokesGPU
     for gy in 2:ny+1
         Vx[:, gy] .= prof[gy-1]
     end
-    NS.diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny)
+    NS.diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd)
     got      = Vx_new[2:nx+2, 3:ny]
     expected = prof[2:end-1]' .+ 2c * η * Δt
     @test all(isapprox.(got, expected; rtol=1e-12))
 
-    # currently fails as zero is imposed at ly/2 + dy
     # check vy == 0 at y-bounds of the physical domain
-
-    # BROKEN TEST
-    # Vx .= 0.0
-    # Vy .= 0.0
-
-    # Vy[2:end-1, 3:end-2] .= 0.1
-    # NS.diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny)
-    # @test maximum(abs, Vy_new[2:end-1, 2])       < 1e-12
-    # @test maximum(abs, Vy_new[2:end-1, end-1])   < 1e-12
+    Vx .= 0.0
+    Vy .= 0.0
+    Vy[2:end-1, 3:end-2] .= 0.1
+    NS.diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd)
+    @test maximum(abs, Vy_new[2:end-1, 2])       < 1e-12
+    @test maximum(abs, Vy_new[2:end-1, end-1])   < 1e-12
 
     # check pressure solver
     η=1e-3
@@ -140,9 +144,15 @@ const NS = NavierStokesGPU
     # check linear profile at rest
     Vx .= 0.0
     Vy .= 0.0
+    ωx .= 1.0
+    ωy .= 1.0
+    bnd[3] && (ωy[:, 1]   .= 0.0)
+    bnd[4] && (ωy[:, end] .= 0.0)
+    @. QP = (ωx[1:end-1, :] + ωx[2:end, :]) / dx^2 + (ωy[:, 1:end-1] + ωy[:, 2:end]) / dy^2
+    @. QP = ifelse(QP > 0, inv(QP), 0.0)
 
     # empty domain
-    P = [Pin + (Pout - Pin) * (xc[i] + lx / 2) / lx for i in 1:nx, j in 1:ny]
+    P[2:end-1, 2:end-1] = [Pin + (Pout - Pin) * (xc[i] + lx / 2) / lx for i in 1:nx, j in 1:ny]
     P0 = copy(P)
     ndrel = 10
     nchck = 2ndrel
@@ -150,19 +160,19 @@ const NS = NavierStokesGPU
     Δt = 0.05
     β = 0.8
     εtol = 1e-10
-
+    me, dims, nprocs, coords, comm= init_global_grid(nx+2, ny+2, 1; select_device=false, init_MPI=false)
     NS.solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy,
-        Vx, Vy, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol)
+        Vx, Vy, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, 0, comm)
 
     @test P ≈ P0 atol=1e-9
     @test maximum(abs, RP) < 1e-8
 
     # Test projection
-    P    = @zeros(nx, ny)     # pressure
-    P_new = @zeros(nx, ny)    # temporary pressure storage during computation
+    P    = @zeros(nx+2, ny+2)     # pressure
+    P_new = @zeros(nx+2, ny+2)    # temporary pressure storage during computation
     Vx   = @zeros(nx+3, ny+2)   # x-velocity, boundary faces included: inflow and outflow
     Vy   = @zeros(nx+2, ny+3)   # y-velocity, zero on the walls
-    DP   = @zeros(nx, ny)     # pressure search vector
+    DP   = @zeros(nx+2, ny+2)     # pressure search vector
     RP   = @zeros(nx, ny)     # continuity residual
     ZP   = @zeros(nx, ny)     # preconditioned residual
     man_flux_div = @zeros(nx, ny)     # preconditioned residual history
@@ -174,21 +184,22 @@ const NS = NavierStokesGPU
         Vy[ix, iy] = 0.05 * cos(2π * xc[ix-1] / lx) * cos(π * yv[iy-1] / ly)  # 0 on walls
     end
     NS.solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy,
-        Vx, Vy, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol)
+        Vx, Vy, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, 0, comm)
     @test maximum(abs, P .- P0) > 1e-3
-    NS.correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny)
+    NS.correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
     @. man_flux_div = 
         (ωx[2:end, :] * Vx[3:end-1, 2:end-1] - ωx[1:end-1, :] * Vx[2:end-2, 2:end-1]) / dx +
         (ωy[:, 2:end] * Vy[2:end-1, 3:end-1] - ωy[:, 1:end-1] * Vy[2:end-1, 2:end-2]) / dy
     @test maximum(abs, man_flux_div) < 1e-6
+
+    finalize_global_grid(; finalize_MPI=false)
 end
 
 @testset "Reference tests" begin
     nx, ny = 32, 16
-    Vc_test   = @zeros(nx, ny)
-    vc_ref = [3.7343299423987286 4.211752538446372 4.221818762506971 4.168722112525478 4.069592268026407 3.851086578505485 3.4153033919231364 2.0588883362585233; 
-              3.6720057811784677 4.144447130569383 4.159185746404551 4.111311259735628 4.020866716143509 3.8226053892525984 3.433080758359052 2.2568525942067925; 
-              3.6266454593279316 4.080796169089699 4.099214981730838 4.057622177583816 3.9768789378352176 3.7986351197186368 3.453336041799485 2.4259404348672104]
-    Vc_test = NS.navier_stokes_2d(; nx=nx, ny=ny, nt=50, do_visu=false)
-    @test Vc_test[15:17, 1:8] ≈ vc_ref atol=1e-9
+    Vc_test = NS.navier_stokes_2d(; nx=nx, ny=ny, nt=50, do_visu=false, do_save=false, init_mpi=false, finalize_mpi=false)
+    Vc_ref = load("ref_NSEGPU_Vc.jld2", "Vc_g")
+    @test maximum(abs.(Vc_ref .- Vc_test)) < 1e-8
 end
+
+MPI.Finalize()

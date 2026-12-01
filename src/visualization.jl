@@ -81,13 +81,13 @@ function plot_geometry!(ax, geom::CompoundShape)
     end
 end
 
-function init_viz(xc, yc, xv, yv, Vc, Ωz, P, geometry)
+function init_viz(xc, yc, Vc, Ωz, P, geometry)
     fig = Figure(size=(600, 900))
     ax  = (Axis(fig[1, 1][1, 1]; aspect=DataAspect(), title="|V|"),
            Axis(fig[2, 1][1, 1]; aspect=DataAspect(), title="Ωz"),
            Axis(fig[3, 1][1, 1]; aspect=DataAspect(), title="P"))
     plt = (heatmap!(ax[1], xc, yc, Vc; colormap=:turbo),
-           heatmap!(ax[2], xv[2:end-1], yv[2:end-1], Ωz; colormap=:vik, colorrange=(-10, 10)),
+           heatmap!(ax[2], xc, yc, Ωz; colormap=:vik, colorrange=(-10, 10)),
            heatmap!(ax[3], xc, yc, P; colormap=:roma))
            
     for i in 1:3
@@ -99,9 +99,7 @@ function init_viz(xc, yc, xv, yv, Vc, Ωz, P, geometry)
     return fig, plt, anim
 end
 
-@views function update_viz!(plt, anim, Vc, Ωz, P, Vx, Vy, dx, dy)
-    @. Vc = sqrt((0.5 * (Vx[1:end-1, :] + Vx[2:end, :]))^2 + (0.5 * (Vy[:, 1:end-1] + Vy[:, 2:end]))^2)
-    @. Ωz = (Vy[2:end, 2:end-1] - Vy[1:end-1, 2:end-1]) / dx - (Vx[2:end-1, 2:end] - Vx[2:end-1, 1:end-1]) / dy
+@views function update_viz!(plt, anim, Vc, Ωz, P)
     plt[1][3][] = Vc
     plt[2][3][] = Ωz
     plt[3][3][] = P
@@ -115,4 +113,13 @@ function save_viz(anim; filename="out/navier_stokes_2d.mp4")
         mkpath(dir)
     end
     return save(filename, anim)
+end
+
+@views function compute_viz_fields!(Vc, Ωz, Vx, Vy, dx, dy)
+    uc = 0.5 .* (Vx[1:end-1, :] .+ Vx[2:end, :])   # (nx+2, ny+2), includes ghost cells
+    vc = 0.5 .* (Vy[:, 1:end-1] .+ Vy[:, 2:end])
+    @. Vc = sqrt(uc[2:end-1, 2:end-1]^2 + vc[2:end-1, 2:end-1]^2)
+    @. Ωz = (vc[3:end, 2:end-1] - vc[1:end-2, 2:end-1]) / (2dx) -
+            (uc[2:end-1, 3:end] - uc[2:end-1, 1:end-2]) / (2dy)
+    return nothing
 end
