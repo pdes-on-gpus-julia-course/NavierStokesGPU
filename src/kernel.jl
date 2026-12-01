@@ -217,6 +217,8 @@ function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx
             update_halo!(P, DP)
         end
     end
+    # the swaps above are local to this function, so return the current arrays
+    return P, P_new, DP, DP_new
 end
 
 
