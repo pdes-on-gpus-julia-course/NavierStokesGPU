@@ -8,3 +8,4 @@
 Manifest.toml
 *.jld2
 out/
+!ref_NSEGPU_Vc.jld2
