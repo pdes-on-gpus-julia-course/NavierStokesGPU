@@ -29,8 +29,9 @@ end
 
 # time step: limited by advection, diffusion, and acceleration limits
 function compute_timestep(Vx, Vy, dx, dy, η, f)
-    max_vx = AcceleratedKernels.mapreduce(abs, max, Vx)
-    max_vy = AcceleratedKernels.mapreduce(abs, max, Vy)
+    # exclude ghost cells and the wall rows of Vy, which are stale until boundary conditions are applied
+    max_vx = AcceleratedKernels.mapreduce(abs, max, @view(Vx[2:end-1, 2:end-1]))
+    max_vy = AcceleratedKernels.mapreduce(abs, max, @view(Vy[2:end-1, 3:end-2]))
     Δta = min(dx / max_vx, dy / max_vy) / 2.1
     Δtd = min(dx, dy)^2 / η / 4.1
     Δtf = sqrt(min(dx, dy) / f) / 2.1
@@ -46,13 +47,28 @@ end
     gx = ix + 1
     gy = iy + 1
 
-    if ix <= nx && iy <= ny
+    if iy <= ny # all Vx faces
         vx_c = Vx[gx, gy]
         vx_w = Vx[gx - 1, gy]
         vx_e = Vx[gx + 1, gy]
         vx_s = Vx[gx, gy - 1]
         vx_n = Vx[gx, gy + 1]
 
+        # Diffusion using the 5-point stencil already in registers
+        diff_x = η * ((vx_e - 2.0 * vx_c + vx_w) * _dx2 + (vx_n - 2.0 * vx_c + vx_s) * _dy2)
+
+        # Staggered velocity interpolation
+        vyx   = 0.25 * (Vy[gx - 1, gy] + Vy[gx, gy] + Vy[gx - 1, gy + 1] + Vy[gx, gy + 1])
+
+        # First-order upwind advection: (V ⋅ ∇)V
+        dux_x = vx_c > 0.0 ? (vx_c - vx_w) : (vx_e - vx_c)
+        dux_y = vyx  > 0.0 ? (vx_c - vx_s) : (vx_n - vx_c)
+        adv_x = vx_c * dux_x * _dx + vyx * dux_y * _dy
+
+        Vx_new[gx, gy] = vx_c + Δt * (diff_x - adv_x)
+    end
+
+    if ix <= nx # all Vy faces
         vy_c = Vy[gx, gy]
         vy_w = Vy[gx - 1, gy]
         vy_e = Vy[gx + 1, gy]
@@ -60,57 +76,12 @@ end
         vy_n = Vy[gx, gy + 1]
 
         # Diffusion using the 5-point stencil already in registers
-        diff_x = η * ((vx_e - 2.0 * vx_c + vx_w) * _dx2 + (vx_n - 2.0 * vx_c + vx_s) * _dy2)
         diff_y = η * ((vy_e - 2.0 * vy_c + vy_w) * _dx2 + (vy_n - 2.0 * vy_c + vy_s) * _dy2)
 
         # Staggered velocity interpolation
-        vyx = 0.25 * (vy_c + vy_e + vy_n + Vy[gx + 1, gy + 1])
-        vxy = 0.25 * (vx_c + vx_e + vx_n + Vx[gx + 1, gy + 1])
+        vxy   = 0.25 * (Vx[gx, gy - 1] + Vx[gx + 1, gy - 1] + Vx[gx, gy] + Vx[gx + 1, gy])
 
         # First-order upwind advection: (V ⋅ ∇)V
-        dux_x = vx_c > 0.0 ? (vx_c - vx_w) : (vx_e - vx_c)
-        dux_y = vyx  > 0.0 ? (vx_c - vx_s) : (vx_n - vx_c)
-        adv_x = vx_c * dux_x * _dx + vyx * dux_y * _dy
-
-        duy_x = vxy  > 0.0 ? (vy_c - vy_w) : (vy_e - vy_c)
-        duy_y = vy_c > 0.0 ? (vy_c - vy_s) : (vy_n - vy_c)
-        adv_y = vxy * duy_x * _dx + vy_c * duy_y * _dy
-
-        Vx_new[gx, gy] = vx_c + Δt * (diff_x - adv_x)
-        Vy_new[gx, gy] = vy_c + Δt * (diff_y - adv_y)
-
-    elseif iy <= ny # last column of Vx (ix == nx + 1)
-        vx_c = Vx[gx, gy]
-        vx_w = Vx[gx - 1, gy]
-        vx_e = Vx[gx + 1, gy]
-        vx_s = Vx[gx, gy - 1]
-        vx_n = Vx[gx, gy + 1]
-
-        vy_c = Vy[gx, gy]
-        vy_n = Vy[gx, gy + 1]
-
-        diff_x = η * ((vx_e - 2.0 * vx_c + vx_w) * _dx2 + (vx_n - 2.0 * vx_c + vx_s) * _dy2)
-
-        vyx   = 0.5 * (vy_c + vy_n)
-        dux_x = vx_c > 0.0 ? (vx_c - vx_w) : (vx_e - vx_c)
-        dux_y = vyx  > 0.0 ? (vx_c - vx_s) : (vx_n - vx_c)
-        adv_x = vx_c * dux_x * _dx + vyx * dux_y * _dy
-
-        Vx_new[gx, gy] = vx_c + Δt * (diff_x - adv_x)
-
-    elseif ix <= nx # last row of Vy (iy == ny + 1)
-        vx_c = Vx[gx, gy]
-        vx_e = Vx[gx + 1, gy]
-
-        vy_c = Vy[gx, gy]
-        vy_w = Vy[gx - 1, gy]
-        vy_e = Vy[gx + 1, gy]
-        vy_s = Vy[gx, gy - 1]
-        vy_n = Vy[gx, gy + 1]
-
-        diff_y = η * ((vy_e - 2.0 * vy_c + vy_w) * _dx2 + (vy_n - 2.0 * vy_c + vy_s) * _dy2)
-
-        vxy   = 0.5 * (vx_c + vx_e)
         duy_x = vxy  > 0.0 ? (vy_c - vy_w) : (vy_e - vy_c)
         duy_y = vy_c > 0.0 ? (vy_c - vy_s) : (vy_n - vy_c)
         adv_y = vxy * duy_x * _dx + vy_c * duy_y * _dy
@@ -285,6 +256,8 @@ function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx
             # No check for convergence in normal iteration
         end
     end
+    # the swaps above are local to this function, so return the current arrays
+    return P, P_new, DP, DP_new
 end
 
 @parallel_indices (ix, iy) function correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half)
@@ -328,7 +301,7 @@ function correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny
     nx_vx, ny_vx = size(Vx)
     nx_vy, ny_vy = size(Vy)
 
-    @parallel (1:nx_vx-3, 1:ny_vx-2) correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half)
+    @parallel (1:nx_vx-2, 1:ny_vx-2) correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half)
     @parallel (1:nx_vy-2, 2:ny_vy-3) correct_vy!(Vy, P, ωy, Δt, _dy)
     return nothing
 end
