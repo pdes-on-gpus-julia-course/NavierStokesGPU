@@ -1,4 +1,8 @@
 # NavierStokesGPU
+
+[![CI](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/CI.yml)
+[![Docs build](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/Docs.yml/badge.svg?branch=main)](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/Docs.yml)
+
 This repository provides a solver for the Navier Stokes Equations aimed at running on GPU. It is implemented in [Julia](https://julialang.org/).
 
 ## Example
@@ -6,11 +10,11 @@ Here are a few visualisations created with the module. These are simulations of 
 
 <table>
   <tr>
-    <td><video src="https://github.com/user-attachments/assets/73f272d7-7292-43c1-bc6c-171f0c0a83b9" controls muted width="100%"></video></td>
+    <td><video src="https://github.com/user-attachments/assets/686e8905-9e63-4da8-8788-8a3b9a8594c5" controls muted width="100%"></video></td>
     <td><video src="https://github.com/user-attachments/assets/460ed9f2-68f7-4ff0-b773-b97f4b8d9d61" controls muted width="100%"></video></td>
   </tr>
   <tr>
-    <td><video src="https://github.com/user-attachments/assets/686e8905-9e63-4da8-8788-8a3b9a8594c5" controls muted width="100%"></video></td>
+    <td><video src="https://github.com/user-attachments/assets/73f272d7-7292-43c1-bc6c-171f0c0a83b9" controls muted width="100%"></video></td>
     <td><video src="https://github.com/user-attachments/assets/fb8be053-d620-4a07-86ae-bdc93ea90998" controls muted width="100%"></video></td>
   </tr>
 </table>
