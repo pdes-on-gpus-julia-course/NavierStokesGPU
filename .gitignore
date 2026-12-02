@@ -9,3 +9,5 @@ Manifest.toml
 *.jld2
 out/
 !ref_NSEGPU_Vc.jld2
+scripts/scaling/logs/
+docs/build/

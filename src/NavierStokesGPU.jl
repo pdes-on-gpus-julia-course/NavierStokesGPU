@@ -26,7 +26,19 @@ include("visualization.jl")
 include("kernel.jl")
 include("kernel_baseline.jl")
 
-# default argument: pass a cylinder with center slightly off the centerline to trigger shedding.
+"""
+    navier_stokes_2d(; nx=128, ny=64, nt=300, do_visu=true, do_save=true,
+                     geometry=Cylinder(1.0, (-5.0, 0.05)), init_mpi=true, finalize_mpi=true)
+
+Run the 2D channel flow around `geometry` for `nt` time steps.
+
+`nx` and `ny` set the local grid size on each MPI rank. With `do_visu`, rank 0
+writes an animation to `out/navier_stokes_2d.mp4`. With `do_save`, it writes the
+final velocity magnitude to `out/NSEGPU_Vc.jld2`.
+
+Returns the global velocity magnitude on rank 0 and `nothing` on other ranks.
+The default cylinder sits slightly off the centreline to trigger vortex shedding.
+"""
 @views function navier_stokes_2d(;nx=128, ny=64, nt=300, do_visu=true, do_save=true, geometry=Cylinder(1.0, (-5., 0.05)),
             init_mpi=true, finalize_mpi=true)
                                   
@@ -159,7 +171,11 @@ include("kernel_baseline.jl")
     return Vc_g
 end
 
-# Measure the execution time of indiviual kernels.
+"""
+    bench_kernels(nx=1024, ny=1024)
+
+Time each kernel on an `nx × ny` grid and print its effective memory throughput `T_eff`.
+"""
 function bench_kernels(nx=1024, ny=1024)
     # intalise parameters
     # physics

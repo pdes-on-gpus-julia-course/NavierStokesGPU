@@ -25,7 +25,12 @@
     return nothing
 end
 
-# enforce boundary conditions on the grid
+"""
+    set_boundary_cells!(Vx, Vy, nx, ny, bnd)
+
+Set the ghost cells: zero gradient at the inlet and outlet, no-slip at the walls.
+`bnd` tells which sides (left, right, bottom, top) of this rank touch the domain boundary.
+"""
 function set_boundary_cells!(Vx, Vy, nx, ny, bnd)
     @parallel (1:max(nx,ny)+1) enforce_boundary!(Vx, Vy, nx+1, ny+1, bnd)
     bnd[3] && (Vy[:, 2]     .= 0.0)
@@ -33,7 +38,11 @@ function set_boundary_cells!(Vx, Vy, nx, ny, bnd)
     return nothing
 end
 
-# time step: limited by advection, diffusion, and acceleration limits
+"""
+    compute_timestep(Vx, Vy, dx, dy, η, f, comm)
+
+Return the largest stable time step. Advection, diffusion and the driving force `f` each limit it.
+"""
 function compute_timestep(Vx, Vy, dx, dy, η, f, comm)
     max_vx = MPI.Allreduce(AcceleratedKernels.mapreduce(abs, max, Vx), MPI.MAX, comm)
     max_vy = MPI.Allreduce(AcceleratedKernels.mapreduce(abs, max, Vy), MPI.MAX, comm)
@@ -78,6 +87,11 @@ end
     return nothing
 end
 
+"""
+    diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd)
+
+Do one explicit diffusion and upwind advection step and write the result to `Vx_new` and `Vy_new`.
+"""
 function diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd)
     set_boundary_cells!(Vx, Vy, nx, ny, bnd)
     _dx, _dy   = 1.0 / dx, 1.0 / dy
@@ -173,9 +187,13 @@ end
     return nothing
 end
 
-# pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
-# Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
-# solved iteratively
+"""
+    solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy,
+                    Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm)
+
+Solve the weighted pressure Poisson equation `Δt ∇⋅(ω∇P) = ∇⋅(ωV)` (Batty et al., 2007).
+It runs a preconditioned, accelerated pseudo-transient iteration until the residual drops below `εtol`.
+"""
 function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy,
                          Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm)
     _dx, _dy, _dx_half = 1.0 / dx, 1.0 / dy, 2.0 / dx
@@ -243,8 +261,11 @@ end
     return nothing
 end
 
-# velocity correction step
-# 𝑽_{𝑛+1} = 𝑽** − Δ𝑡 * ∇𝑃_{𝑛+1}
+"""
+    correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
+
+Subtract `Δt ∇P` from the velocity so the flow is divergence free. Sets the velocity to zero on covered faces.
+"""
 function correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
     _dx, _dy, _dx_half = 1.0 / dx, 1.0 / dy, 2.0 / dx
     @parallel (1:nx+1, 1:ny) correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half, bnd)
