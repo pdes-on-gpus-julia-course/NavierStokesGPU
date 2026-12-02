@@ -1,6 +1,17 @@
 # NavierStokesGPU
 This repository provides a solver for the Navier Stokes Equations aimed at running on GPU. It is implemented in [Julia](https://julialang.org/).
 
+## Example
+Here are a few visualisations created with the module. These are simulations of different geometries in a wind tunnel.
+
+
+https://github.com/user-attachments/assets/fb8be053-d620-4a07-86ae-bdc93ea90998
+https://github.com/user-attachments/assets/686e8905-9e63-4da8-8788-8a3b9a8594c5
+https://github.com/user-attachments/assets/460ed9f2-68f7-4ff0-b773-b97f4b8d9d61
+https://github.com/user-attachments/assets/73f272d7-7292-43c1-bc6c-171f0c0a83b9
+
+
+
 ## Model & Method
 
 - **Equations:** Incompressible momentum and mass conservation ($\rho = 1$) driven by a mean pressure gradient $f$ ($P_{\text{in}} - P_{\text{out}} = f l_x$).
