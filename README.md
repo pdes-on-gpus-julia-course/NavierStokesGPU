@@ -24,3 +24,31 @@ This repository provides a solver for the Navier Stokes Equations aimed at runni
    Pkg.instantiate()
    ```
 3. Run a script form `scripts/` or the test suite with `Pkg.test()`
+
+## Performance
+
+### Single GPU
+Effective memory throughput $T_\text{eff}$ of each kernel on a 16384x16384 grid on one GH200, measured with `scripts/benchmark/bench_kernels.jl`. $T_\text{eff}$ counts every array that a kernel must read or write once. The reference $T_\text{peak}$ is a plain 2D copy kernel, achieving 3.23 TB/s.
+
+| Kernel | Time [ms] | $T_\text{eff}$ [GB/s] | % of $T_\text{peak}$ |
+|---|---:|---:|---:|
+| copy ($T_\text{peak}$) | 1.331 | 3228 | 100% |
+| `diffuse_velocities!` (baseline) | 2.768 | 3105 | 96% |
+| `advect_velocities!` (baseline) | 2.736 | 3140 | 97% |
+| `diffuse_and_advect_velocities!` | 2.772 | 3100 | 96% |
+| `residual_and_step!` | 9.541 | 2476 | 77% |
+| `residual_fast!` | 8.614 | 2244 | 70% |
+| `correct_velocities!` | 5.012 | 3000 | 93% |
+| `set_boundary_cells!` | 0.022 | 48 | – |
+
+Some optimizations are not visible when looking at the memory throughput alone. We performed kernel fusion to further decrease memory accesses, which was highly successful. Both `diffuse_velocities!` and `advect_velocities!` are by themselves well optimised with a high $T_\text{eff}$, but having both separate reads to unnecessary memory accesses. Both where fused into `diffuse_and_advect_velocities!` which takes as long as either baseline kernel alone, effectively halving the velocity update cost. Note that a slight change in the algorithm was necessary to allow this optimization to be performed.
+
+`set_boundary_cells!` only touches the boundary, so its time is limited by the kernel launch overhead, not by memory bandwidth.
+
+For solving the pressure equation, an iterative process, we improved performance by specialising kernels, as some arrays only have to be known fro updates for the damping factor $\beta$, which is not done every iteration. By omitting these steps in normal iterations, `residual_fast!` manages to have lower runtime than `residual_and_step!` which does this additional updates.
+
+### Multiple GPUs
+To extend the performance of the kernels seen above to multiple GPUs, the code uses [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl). The scaling is depicted below, measured on GH200, in reference to the single GPU performance. The weak scaling is good (still 85% of the single GPU efficiency with 64 GPUs), even though it has a slight overhead because of synchronisation.
+<img src="scripts/scaling/results/scaling.png" alt="Scaling results" width="600">
+
+The strong scaling is less good, with only 27% efficiency when using 64 GPUs. This is likely because with 64 GPUs each only works on a small 256x256 grid, causing communication to be relatively more expensive than computation.

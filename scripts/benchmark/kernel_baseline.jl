@@ -1,6 +1,8 @@
 # kernel_baseline.jl
 
-# This file contains separate advection and diffusion kernels, which are not used in the solver, but can serve as a reference in benchmarking.
+# Separate advection and diffusion kernels. They are not used by the solver; bench_kernels.jl
+# times them as a reference for the fused diffuse_and_advect! kernel.
+# Needs @init_parallel_stencil and `NS = NavierStokesGPU` in the including scope.
 
 
 # velocity diffusion step
@@ -15,8 +17,8 @@
 end
 
 # explicit Euler step of the viscous term
-function diffuse_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny)
-    set_boundary_cells!(Vx, Vy, nx, ny)
+function diffuse_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd)
+    NS.set_boundary_cells!(Vx, Vy, nx, ny, bnd)
     _dx2, _dy2 = 1.0 / dx^2, 1.0 / dy^2
     @parallel (1:nx+1, 1:ny) diffuse_v!(Vx, Vx_new, Δt, η, _dx2, _dy2)
     @parallel (1:nx, 1:ny+1) diffuse_v!(Vy, Vy_new, Δt, η, _dx2, _dy2)
@@ -97,8 +99,8 @@ end
 end
 
 # velocity advection, first order upwind
-function advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, dx, dy, nx, ny)
-    set_boundary_cells!(Vx, Vy, nx, ny)
+function advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, dx, dy, nx, ny, bnd)
+    NS.set_boundary_cells!(Vx, Vy, nx, ny, bnd)
     _dx, _dy = 1.0 / dx, 1.0 / dy
 
     @parallel (1:nx+1, 1:ny+1) advect!(Vx, Vy, Vx_new, Vy_new, Δt, _dx, _dy, nx, ny)
