@@ -26,19 +26,20 @@ include("kernel.jl")
 
 """
     navier_stokes_2d(; nx=128, ny=64, nt=300, do_visu=true, do_save=true,
-                     geometry=Cylinder(1.0, (-5.0, 0.05)), init_mpi=true, finalize_mpi=true)
+                     geometry=Cylinder(1.0, (-5.0, 0.05)), init_mpi=true, finalize_mpi=true,
+                     nvis=20, visu_file="out/navier_stokes_2d.mp4")
 
 Run the 2D channel flow around `geometry` for `nt` time steps.
 
 `nx` and `ny` set the local grid size on each MPI rank. With `do_visu`, rank 0
-writes an animation to `out/navier_stokes_2d.mp4`. With `do_save`, it writes the
+records a frame every `nvis` time steps and writes the animation to `visu_file`. With `do_save`, it writes the
 final velocity magnitude to `out/NSEGPU_Vc.jld2`.
 
 Returns the global velocity magnitude on rank 0 and `nothing` on other ranks.
 The default cylinder sits slightly off the centreline to trigger vortex shedding.
 """
 @views function navier_stokes_2d(;nx=128, ny=64, nt=300, do_visu=true, do_save=true, geometry=Cylinder(1.0, (-5., 0.05)),
-            init_mpi=true, finalize_mpi=true)
+            init_mpi=true, finalize_mpi=true, nvis=20, visu_file="out/navier_stokes_2d.mp4")
                                   
     # physics
     lx   = 20.0     # domain length
@@ -48,7 +49,6 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
     Pin  = f * lx   # inlet pressure
     Pout = 0.0      # outlet pressure
     # numerics
-    nvis  = 20
     εtol  = 1e-6
     ndrel = 10
     nchck = 2ndrel
@@ -161,7 +161,7 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
     end
     compute_viz_fields!(Vc, Ωz, Vx, Vy, dx, dy)
     gather!(Array(Vc), Vc_g)
-    if do_visu && me === 0; save_viz(anim, filename="out/navier_stokes_2d.mp4") end
+    if do_visu && me === 0; save_viz(anim, filename=visu_file) end
     if do_save && me == 0
         jldsave("out/NSEGPU_Vc.jld2"; Vc_g)
     end

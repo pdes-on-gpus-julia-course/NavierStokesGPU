@@ -49,6 +49,7 @@ For solving the pressure equation, an iterative process, we improved performance
 
 ### Multiple GPUs
 To extend the performance of the kernels seen above to multiple GPUs, the code uses [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl). The scaling is depicted below, measured on GH200, in reference to the single GPU performance. The weak scaling is good (still 85% of the single GPU efficiency with 64 GPUs), even though it has a slight overhead because of synchronisation.
+
 <img src="scripts/scaling/results/scaling.png" alt="Scaling results" width="600">
 
 The strong scaling is less good, with only 27% efficiency when using 64 GPUs. This is likely because with 64 GPUs each only works on a small 256x256 grid, causing communication to be relatively more expensive than computation.
