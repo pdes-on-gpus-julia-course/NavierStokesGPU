@@ -7,3 +7,7 @@ Documenter = "1"
 
 [sources]
 NavierStokesGPU = {path = ".."}
+
+# tests and docs run on CPU-only CI runners
+[preferences.NavierStokesGPU]
+backend = "Threads"

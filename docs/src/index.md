@@ -44,10 +44,16 @@ rect = NavierStokesGPU.Rectangle(1.5, 3.0, -10.0, (-2.0, -2.0))
 scene = NavierStokesGPU.CompoundShape([ell, rect])
 ```
 
-Set `USE_GPU=true` to run on a CUDA GPU. Use MPI to run on several GPUs:
+The solver runs on a CUDA GPU by default. To run on the CPU instead, switch the backend once and restart Julia:
+
+```julia
+NavierStokesGPU.set_backend_cpu!()   # back to the GPU with NavierStokesGPU.set_backend_gpu!()
+```
+
+The choice is stored in `LocalPreferences.toml`, and the package recompiles for the new backend on the next load. Use MPI to run on several GPUs:
 
 ```sh
-USE_GPU=true mpiexecjl -n 4 julia --project scripts/run.jl
+mpiexecjl -n 4 julia --project scripts/run.jl
 ```
 
 The solver writes its animation and results to `out/`.

@@ -11,6 +11,7 @@ JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 MPI = "da04e1cc-30fd-572f-bb4f-1f8673147195"
 ParallelStencil = "94395366-693c-11ea-3b26-d9b7aac5d958"
+Preferences = "21216c6a-2e73-6563-6e65-726566657250"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 
 [compat]
@@ -20,4 +21,5 @@ ImplicitGlobalGrid = "0.18.0"
 JLD2 = "0.6.7"
 LinearAlgebra = "1.12.0"
 MPI = "0.20.29"
+Preferences = "1.6.1"
 Printf = "1.11.0"

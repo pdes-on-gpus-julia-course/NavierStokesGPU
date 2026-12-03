@@ -43,6 +43,8 @@ Here are a few visualisations created with the module. These are simulations of 
    ```
 3. Run a script form `scripts/` or the test suite with `Pkg.test()`
 
+The solver runs on a CUDA GPU by default. Without an NVIDIA GPU, switch to the CPU once with `NavierStokesGPU.set_backend_cpu!()` and restart Julia. `set_backend_gpu!()` switches back to GPU. The choice is stored in `LocalPreferences.toml`.
+
 ## Performance
 
 ### Single GPU

@@ -2,7 +2,7 @@
 # Runs a few full time steps with a fixed number of pressure iterations (no early exit),
 # so the work per step only depends on the grid size.
 #
-# usage: USE_GPU=true julia --project scripts/scaling/scaling.jl <weak|strong> <N> [outfile]
+# usage: julia --project scripts/scaling/scaling.jl <weak|strong> <N> [outfile]
 #   weak:   N x N cells per GPU
 #   strong: N x N cells in total
 using NavierStokesGPU, ParallelStencil, ImplicitGlobalGrid, CUDA, Printf

@@ -8,7 +8,6 @@
 #SBATCH --gpus-per-task=1
 # usage (from the project root): sbatch [-n <ranks>] scripts/sbatch_run.sh scripts/<run script>.jl [nx ny nt nvis]
 # videos are written to out/
-export USE_GPU=true
 export MPICH_GPU_SUPPORT_ENABLED=1
 export IGG_CUDAAWARE_MPI=1
 

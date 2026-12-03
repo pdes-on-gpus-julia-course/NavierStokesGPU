@@ -1,5 +1,5 @@
 # scripts/run_composite.jl: a tilted ellipse and a tilted rectangle combined into one obstacle
-# usage: USE_GPU=true julia --project scripts/run_composite.jl [nx ny nt nvis]
+# usage: julia --project scripts/run_composite.jl [nx ny nt nvis]
 using NavierStokesGPU
 
 ell  = NavierStokesGPU.Ellipse((2.0, 0.8), 15.0, (-4.0, 1.0))

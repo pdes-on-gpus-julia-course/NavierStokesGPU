@@ -1,7 +1,7 @@
 # Single-device kernel benchmark: times each solver kernel on an nx × ny grid and prints its
 # effective memory throughput T_eff, next to the throughput of a plain copy kernel (T_peak).
 #
-# usage: USE_GPU=true julia --project scripts/benchmark/bench_kernels.jl [nx] [ny]   (default 1024 1024)
+# usage: julia --project scripts/benchmark/bench_kernels.jl [nx] [ny]   (default 1024 1024)
 using NavierStokesGPU, ParallelStencil, ImplicitGlobalGrid, BenchmarkTools, Printf
 import MPI
 const NS = NavierStokesGPU

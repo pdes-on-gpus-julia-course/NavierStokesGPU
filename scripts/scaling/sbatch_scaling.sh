@@ -7,7 +7,6 @@
 #SBATCH --constraint=gpu
 #SBATCH --gpus-per-task=1
 # usage (from scripts/scaling): sbatch -N <nodes> --ntasks-per-node=<1-4> sbatch_scaling.sh <weak|strong> <N>
-export USE_GPU=true
 export MPICH_GPU_SUPPORT_ENABLED=1
 export IGG_CUDAAWARE_MPI=1
 

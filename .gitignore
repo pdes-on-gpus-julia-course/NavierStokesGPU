@@ -12,3 +12,4 @@ out/
 scripts/scaling/logs/
 docs/build/
 scripts/benchmark/logs/
+/LocalPreferences.toml
