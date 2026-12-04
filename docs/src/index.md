@@ -26,7 +26,7 @@ Run the default cylinder case:
 
 ```julia
 using NavierStokesGPU
-NavierStokesGPU.navier_stokes_2d(nx=256, ny=128, nt=1000)
+navier_stokes_2d(nx=256, ny=128, nt=1000)
 ```
 
 Pick another obstacle with `geometry`:
