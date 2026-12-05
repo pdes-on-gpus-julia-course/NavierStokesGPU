@@ -75,3 +75,10 @@ To extend the performance of the kernels seen above to multiple GPUs, the code u
 <img src="scripts/scaling/results/scaling.png" alt="Scaling results" width="600">
 
 The strong scaling is less good, with a 10× speedup and 63% efficiency on 16 GPUs. With 16 GPUs each only works on a 4096x4096 grid, so communication becomes relatively more expensive than computation.
+
+## AI usage
+As this is an educational project, we did not use AI for our code in general. However, it was used in the following aspects: 
+- Help with finding syntax errors that were not obvious from the error message alone
+- Assist in the creation of the `geometry.jl` file
+- Assist in the creation of the scaling experiment, consisting of the files `plot.jl` and `scaling.jl`
+- Help with setting up the CICD Pipeline for the deployment of the Documentation
