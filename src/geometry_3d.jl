@@ -1,4 +1,4 @@
-# src/geometry.jl
+# src/geometry_3d.jl
 
 # this file defines geometry objects that can be inserted into the grid
 # multiple can be fused into a composite shape
@@ -16,10 +16,11 @@ abstract type AbstractGeometry end
 """
     Cylinder(radius, center)
 
-Circle with `radius` around `center = (x, y)`. Uses exact face fractions, so the boundary is smooth.
+Circle with `radius` and 'height' around `center = (x, y, z)`. Uses exact face fractions, so the boundary is smooth.
 """
 struct Cylinder <: AbstractGeometry
     radius::Float64
+    height::Float64
     center::Tuple{Float64, Float64}
 end
 

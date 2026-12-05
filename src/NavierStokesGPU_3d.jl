@@ -1,8 +1,8 @@
-module NavierStokesGPU
+module NavierStokesGPU_3d
 
 include("backend.jl")
 
-export navier_stokes_2d
+export navier_stokes_3d
 export Cylinder, Airfoil, Ellipse, Rectangle, CompoundShape
 export set_backend!, set_backend_gpu!, set_backend_cpu!
 
@@ -13,21 +13,21 @@ using CairoMakie
 using Printf
 using LinearAlgebra
 using ParallelStencil
-using ParallelStencil.FiniteDifferences2D
+using ParallelStencil.FiniteDifferences3D
 using ImplicitGlobalGrid
 import MPI
 using AcceleratedKernels
 using JLD2
 
 @static if USE_GPU
-    @init_parallel_stencil(CUDA, Float64, 2, inbounds=true)
+    @init_parallel_stencil(CUDA, Float64, 3, inbounds=true)
 else
-    @init_parallel_stencil(Threads, Float64, 2, inbounds=true)
+    @init_parallel_stencil(Threads, Float64, 3, inbounds=true)
 end
 
-include("geometry.jl")
-include("visualization.jl")
-include("kernel.jl")
-include("solver.jl")
+include("geometry_3d.jl")
+include("visualization_3d.jl")
+include("kernel_3d.jl")
+include("solver_3d.jl")
 
-end # module NavierStokesGPU
+end # module NavierStokesGPU_3d

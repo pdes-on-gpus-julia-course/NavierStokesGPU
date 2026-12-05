@@ -1,4 +1,4 @@
-# kernel.jl
+# kernel_2d.jl
 
 @parallel_indices (i) function enforce_boundary!(V, V2, nx, ny, bnd)
     left, right, bot, top = bnd

@@ -1,0 +1,277 @@
+# kernel_3d.jl
+
+@parallel_indices (i) function enforce_boundary!(V, V2, nx, ny, bnd)
+    left, right, bot, top = bnd
+    if i <= ny # left and right: Neumann boundary conditions
+        if left
+            V[1, i+1]   = V[2, i+1]     
+            V2[1, i+1]   = V2[2, i+1]      
+        end
+        if right
+            V[end, i+1] = V[end-1, i+1] 
+            V2[end, i+1] = V2[end-1, i+1]
+        end
+    end
+    if i <= nx
+        if bot   
+            V[i+1, 1]   = -V[i+1, 2]
+            V2[i+1, 2] = 0.0
+        end
+        if top
+            V[i+1, end] = -V[i+1, end-1]
+            V2[i+1, end-1] = 0.0
+        end
+    end
+    return nothing
+end
+
+"""
+    set_boundary_cells!(Vx, Vy, nx, ny, bnd)
+
+Set the ghost cells: zero gradient at the inlet and outlet, no-slip at the walls.
+`bnd` tells which sides (left, right, bottom, top) of this rank touch the domain boundary.
+"""
+function set_boundary_cells!(Vx, Vy, nx, ny, bnd)
+    @parallel (1:max(nx,ny)+1) enforce_boundary!(Vx, Vy, nx+1, ny+1, bnd)
+    bnd[3] && (Vy[:, 2]     .= 0.0)
+    bnd[4] && (Vy[:, end-1] .= 0.0)
+    return nothing
+end
+
+"""
+    compute_timestep(Vx, Vy, dx, dy, η, f, comm)
+
+Return the largest stable time step. Advection, diffusion and the driving force `f` each limit it.
+"""
+function compute_timestep(Vx, Vy, dx, dy, η, f, comm)
+    max_vx = MPI.Allreduce(AcceleratedKernels.mapreduce(abs, max, Vx), MPI.MAX, comm)
+    max_vy = MPI.Allreduce(AcceleratedKernels.mapreduce(abs, max, Vy), MPI.MAX, comm)
+    Δta = min(dx / max_vx, dy / max_vy) / 2.1
+    Δtd = min(dx, dy)^2 / η / 4.1
+    Δtf = sqrt(min(dx, dy) / f) / 2.1
+    return min(Δta, Δtd, Δtf)
+end
+
+# Integrated diffusion + upwind advection step:
+# V** = V_n + Δt * (η * ΔV_n - (V_n ⋅ ∇) V_n)
+# Note: in original version, advection acted on diffused velocity, while both are simultaneously applied here.
+@parallel_indices (ix, iy) function diffuse_and_advect!(
+    Vx, Vy, Vx_new, Vy_new, Δt, η, _dx, _dy, _dx2, _dy2, nx, ny
+)
+    gx = ix + 1
+    gy = iy + 1
+
+    # Vx faces: gx = 2..nx+2, gy = 2..ny+1 (includes the shared/outlet face)
+    if ix <= nx + 1 && iy <= ny
+        vx_c = Vx[gx, gy]; vx_w = Vx[gx-1, gy]; vx_e = Vx[gx+1, gy]
+        vx_s = Vx[gx, gy-1]; vx_n = Vx[gx, gy+1]
+        vyx  = 0.25 * (Vy[gx-1, gy] + Vy[gx, gy] + Vy[gx-1, gy+1] + Vy[gx, gy+1])
+
+        diff_x = η * ((vx_e - 2vx_c + vx_w) * _dx2 + (vx_n - 2vx_c + vx_s) * _dy2)
+        dux_x  = vx_c > 0.0 ? (vx_c - vx_w) : (vx_e - vx_c)
+        dux_y  = vyx  > 0.0 ? (vx_c - vx_s) : (vx_n - vx_c)
+        Vx_new[gx, gy] = vx_c + Δt * (diff_x - (vx_c * dux_x * _dx + vyx * dux_y * _dy))
+    end
+
+    # Vy faces: gx = 2..nx+1, gy = 2..ny+2 (includes the shared/wall face)
+    if ix <= nx && iy <= ny + 1
+        vy_c = Vy[gx, gy]; vy_w = Vy[gx-1, gy]; vy_e = Vy[gx+1, gy]
+        vy_s = Vy[gx, gy-1]; vy_n = Vy[gx, gy+1]
+        vxy  = 0.25 * (Vx[gx, gy-1] + Vx[gx+1, gy-1] + Vx[gx, gy] + Vx[gx+1, gy])
+
+        diff_y = η * ((vy_e - 2vy_c + vy_w) * _dx2 + (vy_n - 2vy_c + vy_s) * _dy2)
+        duy_x  = vxy  > 0.0 ? (vy_c - vy_w) : (vy_e - vy_c)
+        duy_y  = vy_c > 0.0 ? (vy_c - vy_s) : (vy_n - vy_c)
+        Vy_new[gx, gy] = vy_c + Δt * (diff_y - (vxy * duy_x * _dx + vy_c * duy_y * _dy))
+    end
+    return nothing
+end
+
+"""
+    diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd)
+
+Do one explicit diffusion and upwind advection step and write the result to `Vx_new` and `Vy_new`.
+"""
+function diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd)
+    set_boundary_cells!(Vx, Vy, nx, ny, bnd)
+    _dx, _dy   = 1.0 / dx, 1.0 / dy
+    _dx2, _dy2 = 1.0 / dx^2, 1.0 / dy^2
+
+    @parallel (1:nx+1, 1:ny+1) diffuse_and_advect!(
+        Vx, Vy, Vx_new, Vy_new, Δt, η, _dx, _dy, _dx2, _dy2, nx, ny
+    )
+    bnd[3] && (Vy_new[:,2] .= 0.0)
+    bnd[4] && (Vy_new[:,end-1] .= 0.0)
+    return nothing
+end
+
+# Locally calculate pressure, update fluid fluxes, then update pressure and residual
+# Inline functions are used here to match the intuitive flux formulation,
+# but fluxes do not have to be physically allocated and do not correspond to
+# memory accesses.
+@inline function flux_1d(ω, V, P_prev, P_curr, Δt, _d)
+    return ω * (V - Δt * (P_curr - P_prev) * _d)
+end
+
+# locally compute the new pressure
+# @inline function p_new(P, α, DP, ix, iy)
+#     return P[ix, iy] - α * DP[ix, iy]
+# end
+# for MPI version/ larger P grid
+@inline p_new(P, α, DP, ix, iy) = P[ix+1, iy+1] - α * DP[ix+1, iy+1]
+# fuses the calculated of pressure, fluxes and the residue
+@inline function fused_residue(P, P_new, DP, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+    left, right, bot, top = bnd
+    nx, ny = size(P, 1) - 2, size(P, 2) - 2
+    gx, gy = ix + 1, iy + 1
+    p_center = p_new(P, α, DP, ix, iy)
+    P_new[gx, gy] = p_center
+
+    qx_0 = if left && ix == 1
+        flux_1d(ωx[1, iy], Vx[2, gy], Pin, p_center, Δt, _dx_half)
+    else
+        flux_1d(ωx[ix, iy], Vx[gx, gy], p_new(P, α, DP, ix-1, iy), p_center, Δt, _dx)
+    end
+    qx_1 = if right && ix == nx
+        flux_1d(ωx[nx+1, iy], Vx[nx+2, gy], p_center, Pout, Δt, _dx_half)
+    else
+        flux_1d(ωx[ix+1, iy], Vx[gx+1, gy], p_center, p_new(P, α, DP, ix+1, iy), Δt, _dx)
+    end
+    qy_0 = (bot && iy == 1) ? 0.0 :
+        flux_1d(ωy[ix, iy], Vy[gx, gy], p_new(P, α, DP, ix, iy-1), p_center, Δt, _dy)
+    qy_1 = (top && iy == ny) ? 0.0 :
+        flux_1d(ωy[ix, iy+1], Vy[gx, gy+1], p_center, p_new(P, α, DP, ix, iy+1), Δt, _dy)
+
+    return (qx_1 - qx_0) * _dx + (qy_1 - qy_0) * _dy
+end
+
+# Regular iterations (iter % ndrel != 0): fuses RP, ZP, and DP in one pass. 
+@parallel_indices (ix, iy) function residual_and_step!(
+    RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd
+    )
+    rp = fused_residue(P, P_new, DP, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+    zp = QP[ix, iy] * rp / Δt
+
+    RP[ix, iy] = rp
+    ZP[ix, iy] = zp
+    DP_new[ix+1, iy+1] = DP[ix+1, iy+1] * β + zp
+    return nothing
+end
+
+# Fast regular iterations without convergence check (iter % ndrel != 0): rp and zp stay strictly in registers
+@parallel_indices (ix, iy) function residual_fast!(
+    DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd
+)
+    rp = fused_residue(P, P_new, DP, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+    zp = QP[ix, iy] * rp / Δt
+    DP_new[ix+1, iy+1] = DP[ix+1, iy+1] * β + zp
+    return nothing
+end
+
+# Damping-update iterations (iter % ndrel == 0): also saves ZP0 = ZP_new - ZP_old in the same pass
+@parallel_indices (ix, iy) function residual_update_damping!(
+    RP, ZP, ZP0, DP, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd
+    )
+    rp = fused_residue(P, P_new, DP, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+    zp_old = ZP[ix, iy]
+    zp_new = QP[ix, iy] * rp / Δt
+
+    RP[ix, iy]  = rp
+    ZP[ix, iy]  = zp_new
+    ZP0[ix, iy] = zp_new - zp_old
+    return nothing
+end
+
+@parallel_indices (ix, iy) function update_dp!(DP, ZP, β)
+    DP[ix+1, iy+1] = DP[ix+1, iy+1] * β + ZP[ix, iy]
+    return nothing
+end
+
+"""
+    solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy,
+                    Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm)
+
+Solve the weighted pressure Poisson equation `Δt ∇⋅(ω∇P) = ∇⋅(ωV)` (Batty et al., 2007).
+It runs a preconditioned, accelerated pseudo-transient iteration until the residual drops below `εtol`.
+"""
+function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy,
+                         Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm)
+    _dx, _dy, _dx_half = 1.0 / dx, 1.0 / dy, 2.0 / dx
+    for iter in 1:niter
+        α = 0.99 * (1 + β)
+        if iter % ndrel == 0
+            @parallel (1:nx, 1:ny) residual_and_step!(RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
+                                                      Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)
+            P, P_new = P_new, P
+            DP, DP_new = DP_new, DP
+            update_halo!(P, DP)
+
+            @parallel (1:nx, 1:ny) residual_update_damping!(RP, ZP, ZP0, DP, QP, P, P_new, ωx, ωy, Vx, Vy,
+                                                            Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)
+            P, P_new = P_new, P
+            update_halo!(P)
+
+            if iter % nchck == 0
+                err = MPI.Allreduce(maximum(abs, RP), MPI.MAX, comm)
+                if err < εtol
+                    me == 0 && @printf("  converged in %.1f × N iterations\n", iter / nx)
+                    break
+                end
+            end
+
+            DPi = @view DP[2:end-1, 2:end-1]       # physical cells only
+            num = abs(MPI.Allreduce(AcceleratedKernels.mapreduce((a, b) -> a * b, +, DPi, ZP0), MPI.SUM, comm))
+            den = MPI.Allreduce(AcceleratedKernels.mapreduce(a -> a * a, +, DPi), MPI.SUM, comm)
+            γ = den > 0.0 ? (num / den) : 0.0
+            β = (1 - sqrt(γ))^2
+
+            @parallel (1:nx, 1:ny) update_dp!(DP, ZP, β)
+            update_halo!(DP)
+        else
+            @parallel (1:nx, 1:ny) residual_fast!(DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
+                                                  Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)
+            P, P_new = P_new, P
+            DP, DP_new = DP_new, DP
+            update_halo!(P, DP)
+        end
+    end
+    # the swaps above are local to this function, so return the current arrays
+    return P, P_new, DP, DP_new
+end
+
+
+@parallel_indices (ix, iy) function correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half, bnd)
+    nx = size(P, 1) - 2
+    gx, gy = ix + 1, iy + 1
+    vx_new = if bnd[1] && ix == 1
+        Vx[gx, gy] - Δt * (P[2, gy] - Pin) * _dx_half
+    elseif bnd[2] && ix == nx + 1
+        Vx[gx, gy] - Δt * (Pout - P[nx+1, gy]) * _dx_half
+    else
+        Vx[gx, gy] - Δt * (P[gx, gy] - P[gx-1, gy]) * _dx
+    end
+    Vx[gx, gy] = ωx[ix, iy] > 0 ? vx_new : 0.0
+    return nothing
+end
+
+@parallel_indices (ix, iy) function correct_vy!(Vy, P, ωy, Δt, _dy)
+    gx, gy = ix + 1, iy + 1
+    vy_new = Vy[gx, gy] - Δt * (P[gx, gy] - P[gx, gy-1]) * _dy
+    Vy[gx, gy] = ωy[ix, iy] > 0 ? vy_new : 0.0
+    return nothing
+end
+
+"""
+    correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
+
+Subtract `Δt ∇P` from the velocity so the flow is divergence free. Sets the velocity to zero on covered faces.
+"""
+function correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
+    _dx, _dy, _dx_half = 1.0 / dx, 1.0 / dy, 2.0 / dx
+    @parallel (1:nx+1, 1:ny) correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half, bnd)
+    iy_lo = bnd[3] ? 2 : 1          # wall faces stay at 0 only on the global boundary
+    iy_hi = bnd[4] ? ny : ny + 1
+    @parallel (1:nx, iy_lo:iy_hi) correct_vy!(Vy, P, ωy, Δt, _dy)
+    update_halo!(Vx, Vy)
+    return nothing
+end

@@ -1,4 +1,4 @@
-# visualization.jl
+# visualization_3d.jl
 # Disclaimer: the geometry part of this file was written with the assistance of Claude
 
 # Fallback / Generic shape plotter

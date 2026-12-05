@@ -1,4 +1,4 @@
-# solver.jl: time loop of the 2D Navier-Stokes solver
+# solver_3d.jl: time loop of the 3D Navier-Stokes solver
 
 """
     navier_stokes_2d(; nx=128, ny=64, nt=300, do_visu=true, do_save=true,
