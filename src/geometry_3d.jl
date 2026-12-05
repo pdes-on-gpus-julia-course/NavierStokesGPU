@@ -1,10 +1,15 @@
 # src/geometry_3d.jl
 
-# this file defines geometry objects that can be inserted into the grid
+# this file defines 3D geometry objects that can be inserted into the grid
 # multiple can be fused into a composite shape
 
 # Disclaimer: this file was created with assistance from Claude
-# src/geometry.jl
+
+# Face fraction layout on the staggered grid:
+#   ωx: (nx+1, ny,   nz  ) at (xv, yc, zc)
+#   ωy: (nx,   ny+1, nz  ) at (xc, yv, zc)
+#   ωz: (nx,   ny,   nz+1) at (xc, yc, zv)
+# Requires @init_parallel_stencil(..., Float64, 3)
 
 """
     AbstractGeometry
@@ -14,227 +19,188 @@ Supertype of all obstacles you can place in the channel.
 abstract type AbstractGeometry end
 
 """
-    Cylinder(radius, center)
+    Cylinder(radius, height, center)
 
-Circle with `radius` and 'height' around `center = (x, y, z)`. Uses exact face fractions, so the boundary is smooth.
+Finite cylinder with its axis along z, centered at `center = (x, y, z)`.
 """
 struct Cylinder <: AbstractGeometry
     radius::Float64
     height::Float64
-    center::Tuple{Float64, Float64}
+    center::NTuple{3, Float64}
 end
 
 """
-    Airfoil(chord, angle_deg, center)
+    Airfoil(chord, span, angle_deg, center)
 
-NACA 0012 profile with chord length `chord` and angle of attack `angle_deg`. `center` is the leading edge.
+NACA 0012 profile in the x-y plane, extruded along z over `span`.
+`center` is the leading edge at mid-span. `angle_deg` rotates counterclockwise about z.
 """
 struct Airfoil <: AbstractGeometry
     chord::Float64
+    span::Float64
     angle_deg::Float64
-    center::Tuple{Float64, Float64}
+    center::NTuple{3, Float64}
 end
 
 """
-    Ellipse((rx, ry), angle_deg, center)
+    Ellipsoid((rx, ry, rz), angle_deg, center)
 
-Ellipse with radii `(rx, ry)`, rotated by `angle_deg` around `center`.
+Ellipsoid with radii `(rx, ry, rz)`, rotated by `angle_deg` about the z axis through `center`.
 """
-struct Ellipse <: AbstractGeometry
-    radii::Tuple{Float64, Float64} # (rx, ry)
+struct Ellipsoid <: AbstractGeometry
+    radii::NTuple{3, Float64}
     angle_deg::Float64
-    center::Tuple{Float64, Float64}
+    center::NTuple{3, Float64}
 end
 
 """
-    Rectangle(width, height, angle_deg, center)
+    Cuboid(width, height, depth, angle_deg, center)
 
-Rectangle rotated by `angle_deg` around `center`.
+Cuboid with extents along x, y, z, rotated by `angle_deg` about the z axis through `center`.
 """
-struct Rectangle <: AbstractGeometry
+struct Cuboid <: AbstractGeometry
     width::Float64
     height::Float64
+    depth::Float64
     angle_deg::Float64
-    center::Tuple{Float64, Float64}
+    center::NTuple{3, Float64}
 end
 
 """
     CompoundShape(shapes)
 
-Union of several shapes, e.g. `CompoundShape([Cylinder(1.0, (-5.0, 1.5)), Cylinder(1.0, (-5.0, -1.5))])`.
+Union of several shapes.
 """
 struct CompoundShape <: AbstractGeometry
     shapes::Vector{AbstractGeometry}
 end
 
-# --- 1. Cylinder Kernels ---
-@parallel_indices (ix, iy) function compute_cylinder_x!(ωx, xv, yc, xi, yi, ri, dy)
-    if ix <= size(ωx, 1) && iy <= size(ωx, 2)
-        x = xv[ix]
-        y = yc[iy]
-        hx = sqrt(max(ri^2 - (x - xi)^2, 0.0))
-        overlap = max(min(y + dy / 2, yi + hx) - max(y - dy / 2, yi - hx), 0.0)
-        ωx[ix, iy] = 1.0 - overlap / dy
-    end
-    return nothing
+# --- Helpers ---
+# Length of the overlap between the intervals [a1, a2] and [b1, b2]
+@inline interval_overlap(a1, a2, b1, b2) = max(min(a2, b2) - max(a1, b1), 0.0)
+
+# Global coordinates -> body coordinates (rotation about z)
+@inline function to_body(x, y, z, center, cos_t, sin_t)
+    X, Y, Z = x - center[1], y - center[2], z - center[3]
+    return (X * cos_t + Y * sin_t, -X * sin_t + Y * cos_t, Z)
 end
 
-@parallel_indices (ix, iy) function compute_cylinder_y!(ωy, xc, yv, xi, yi, ri, dx)
-    if ix <= size(ωy, 1) && iy <= size(ωy, 2)
-        x = xc[ix]
-        y = yv[iy]
-        hy = sqrt(max(ri^2 - (y - yi)^2, 0.0))
-        overlap = max(min(x + dx / 2, xi + hy) - max(x - dx / 2, xi - hy), 0.0)
-        ωy[ix, iy] = 1.0 - overlap / dx
-        
-    end
-    return nothing
+# Remove round-off, so covered faces are exactly 0 (important for the preconditioner)
+@inline snap(ω) = ω < 1e-10 ? 0.0 : min(ω, 1.0)
+
+# --- 1. Point-inside tests ---
+@inline function is_inside(g::Ellipsoid, xt, yt, zt)
+    rx, ry, rz = g.radii
+    return (xt / rx)^2 + (yt / ry)^2 + (zt / rz)^2 <= 1.0
 end
 
-"""
-    compute_fractions!(ωx, ωy, geom, xc, yc, xv, yv, dx, dy)
-
-Fill the face fluid fractions `ωx` and `ωy` for `geom`.
-A value of 1 means the face is open, 0 means the shape covers it.
-"""
-function compute_fractions!(ωx, ωy, geom::Cylinder, xc, yc, xv, yv, dx, dy)
-    xi, yi = geom.center
-    ri = geom.radius
-    @parallel (1:size(ωx, 1), 1:size(ωx, 2)) compute_cylinder_x!(ωx, xv, yc, xi, yi, ri, dy)
-    @parallel (1:size(ωy, 1), 1:size(ωy, 2)) compute_cylinder_y!(ωy, xc, yv, xi, yi, ri, dx)
-    return nothing
+@inline function is_inside(g::Cuboid, xt, yt, zt)
+    return abs(xt) <= g.width / 2 && abs(yt) <= g.height / 2 && abs(zt) <= g.depth / 2
 end
 
-# --- 2. Ellipse Kernels ---
-@parallel_indices (ix, iy) function compute_ellipse_x!(ωx, xv, yc, rx, ry, cos_t, sin_t, x_off, y_off)
-    if ix <= size(ωx, 1) && iy <= size(ωx, 2)
-        x = xv[ix]
-        y = yc[iy]
-        xt =  (x - x_off) * cos_t + (y - y_off) * sin_t
-        yt = -(x - x_off) * sin_t + (y - y_off) * cos_t
-        ωx[ix, iy] = ((xt / rx)^2 + (yt / ry)^2 <= 1.0) ? 0.0 : 1.0
-    end
-    return nothing
-end
-
-@parallel_indices (ix, iy) function compute_ellipse_y!(ωy, xc, yv, rx, ry, cos_t, sin_t, x_off, y_off)
-    if ix <= size(ωy, 1) && iy <= size(ωy, 2)
-        x = xc[ix]
-        y = yv[iy]
-        xt =  (x - x_off) * cos_t + (y - y_off) * sin_t
-        yt = -(x - x_off) * sin_t + (y - y_off) * cos_t
-        ωy[ix, iy] = ((xt / rx)^2 + (yt / ry)^2 <= 1.0) ? 0.0 : 1.0
-    end
-    return nothing
-end
-
-function compute_fractions!(ωx, ωy, geom::Ellipse, xc, yc, xv, yv, dx, dy)
-    rx, ry = geom.radii
-    x_off, y_off = geom.center
-    theta = deg2rad(geom.angle_deg)
-    cos_t, sin_t = cos(theta), sin(theta)
-
-    @parallel (1:size(ωx, 1), 1:size(ωx, 2)) compute_ellipse_x!(ωx, xv, yc, rx, ry, cos_t, sin_t, x_off, y_off)
-    @parallel (1:size(ωy, 1), 1:size(ωy, 2)) compute_ellipse_y!(ωy, xc, yv, rx, ry, cos_t, sin_t, x_off, y_off)
-    return nothing
-end
-
-# --- 3. Rectangle Kernels ---
-@parallel_indices (ix, iy) function compute_rectangle_x!(ωx, xv, yc, w, h, cos_t, sin_t, x_off, y_off)
-    if ix <= size(ωx, 1) && iy <= size(ωx, 2)
-        x = xv[ix]
-        y = yc[iy]
-        xt =  (x - x_off) * cos_t + (y - y_off) * sin_t
-        yt = -(x - x_off) * sin_t + (y - y_off) * cos_t
-        ωx[ix, iy] = (abs(xt) <= w / 2.0 && abs(yt) <= h / 2.0) ? 0.0 : 1.0
-    end
-    return nothing
-end
-
-@parallel_indices (ix, iy) function compute_rectangle_y!(ωy, xc, yv, w, h, cos_t, sin_t, x_off, y_off)
-    if ix <= size(ωy, 1) && iy <= size(ωy, 2)
-        x = xc[ix]
-        y = yv[iy]
-        xt =  (x - x_off) * cos_t + (y - y_off) * sin_t
-        yt = -(x - x_off) * sin_t + (y - y_off) * cos_t
-        ωy[ix, iy] = (abs(xt) <= w / 2.0 && abs(yt) <= h / 2.0) ? 0.0 : 1.0
-    end
-    return nothing
-end
-
-function compute_fractions!(ωx, ωy, geom::Rectangle, xc, yc, xv, yv, dx, dy)
-    w, h = geom.width, geom.height
-    x_off, y_off = geom.center
-    theta = deg2rad(geom.angle_deg)
-    cos_t, sin_t = cos(theta), sin(theta)
-
-    @parallel (1:size(ωx, 1), 1:size(ωx, 2)) compute_rectangle_x!(ωx, xv, yc, w, h, cos_t, sin_t, x_off, y_off)
-    @parallel (1:size(ωy, 1), 1:size(ωy, 2)) compute_rectangle_y!(ωy, xc, yv, w, h, cos_t, sin_t, x_off, y_off)
-    return nothing
-end
-
-# --- 4. Airfoil Kernels ---
-# (NACA 0012 Profile with Angle of Attack)
-@inline function naca0012_inside(x, y, chord, cos_t, sin_t, x_off, y_off)
-    xt =  (x - x_off) * cos_t + (y - y_off) * sin_t
-    yt = -(x - x_off) * sin_t + (y - y_off) * cos_t
-    xc_coord = xt / chord
-    if xc_coord < 0.0 || xc_coord > 1.0
+@inline function is_inside(g::Airfoil, xt, yt, zt)
+    s = xt / g.chord
+    if s < 0.0 || s > 1.0 || abs(zt) > g.span / 2
         return false
     end
-    yt_half = 0.5946 * (0.2969 * sqrt(max(xc_coord, 0.0)) - 
-                        0.1260 * xc_coord - 
-                        0.3516 * xc_coord^2 + 
-                        0.2843 * xc_coord^3 - 
-                        0.1036 * xc_coord^4) * chord
-    return abs(yt) <= yt_half
+    half = 0.5946 * (0.2969 * sqrt(s) - 0.1260 * s - 0.3516 * s^2 +
+                     0.2843 * s^3 - 0.1036 * s^4) * g.chord
+    return abs(yt) <= half
 end
 
-@parallel_indices (ix, iy) function compute_airfoil_x!(ωx, xv, yc, chord, cos_t, sin_t, x_off, y_off)
-    if ix <= size(ωx, 1) && iy <= size(ωx, 2)
-        x = xv[ix]
-        y = yc[iy]
-        ωx[ix, iy] = naca0012_inside(x, y, chord, cos_t, sin_t, x_off, y_off) ? 0.0 : 1.0
-    end
+# --- 2. Generic kernel (Ellipsoid, Cuboid, Airfoil), used for all three face arrays ---
+@parallel_indices (ix, iy, iz) function compute_inside!(ω, xs, ys, zs, geom, cos_t, sin_t)
+    xt, yt, zt = to_body(xs[ix], ys[iy], zs[iz], geom.center, cos_t, sin_t)
+    ω[ix, iy, iz] = is_inside(geom, xt, yt, zt) ? 0.0 : 1.0
     return nothing
 end
 
-@parallel_indices (ix, iy) function compute_airfoil_y!(ωy, xc, yv, chord, cos_t, sin_t, x_off, y_off)
-    if ix <= size(ωy, 1) && iy <= size(ωy, 2)
-        x = xc[ix]
-        y = yv[iy]
-        ωy[ix, iy] = naca0012_inside(x, y, chord, cos_t, sin_t, x_off, y_off) ? 0.0 : 1.0
-    end
-    return nothing
-end
+"""
+    compute_fractions!(ωx, ωy, ωz, geom, xc, yc, zc, xv, yv, zv, dx, dy, dz)
 
-function compute_fractions!(ωx, ωy, geom::Airfoil, xc, yc, xv, yv, dx, dy)
-    chord = geom.chord
-    x_off, y_off = geom.center
+Fill the face fluid fractions for `geom`.
+A value of 1 means the face is open, 0 means the shape covers it.
+"""
+function compute_fractions!(ωx, ωy, ωz, geom::Union{Ellipsoid, Cuboid, Airfoil},
+                            xc, yc, zc, xv, yv, zv, dx, dy, dz)
     theta = deg2rad(geom.angle_deg)
     cos_t, sin_t = cos(theta), sin(theta)
 
-    @parallel (1:size(ωx, 1), 1:size(ωx, 2)) compute_airfoil_x!(ωx, xv, yc, chord, cos_t, sin_t, x_off, y_off)
-    @parallel (1:size(ωy, 1), 1:size(ωy, 2)) compute_airfoil_y!(ωy, xc, yv, chord, cos_t, sin_t, x_off, y_off)
+    @parallel (1:size(ωx, 1), 1:size(ωx, 2), 1:size(ωx, 3)) compute_inside!(ωx, xv, yc, zc, geom, cos_t, sin_t)
+    @parallel (1:size(ωy, 1), 1:size(ωy, 2), 1:size(ωy, 3)) compute_inside!(ωy, xc, yv, zc, geom, cos_t, sin_t)
+    @parallel (1:size(ωz, 1), 1:size(ωz, 2), 1:size(ωz, 3)) compute_inside!(ωz, xc, yc, zv, geom, cos_t, sin_t)
     return nothing
 end
 
-# --- 5. Compound Shape (CSG Union via Minimum Fluid Fraction) ---
-function compute_fractions!(ωx, ωy, geom::CompoundShape, xc, yc, xv, yv, dx, dy)
+# --- 3. Cylinder kernels (fractional faces) ---
+# x- and y-faces: the cut is a rectangle, so the area fraction is exact
+@parallel_indices (ix, iy, iz) function compute_cylinder_x!(ωx, xv, yc, zc, xi, yi, zi, ri, H, dy, dz)
+    hy = sqrt(max(ri^2 - (xv[ix] - xi)^2, 0.0))
+    oy = interval_overlap(yc[iy] - dy / 2, yc[iy] + dy / 2, yi - hy, yi + hy)
+    oz = interval_overlap(zc[iz] - dz / 2, zc[iz] + dz / 2, zi - H / 2, zi + H / 2)
+    ωx[ix, iy, iz] = snap(1.0 - (oy / dy) * (oz / dz))
+    return nothing
+end
+
+@parallel_indices (ix, iy, iz) function compute_cylinder_y!(ωy, xc, yv, zc, xi, yi, zi, ri, H, dx, dz)
+    hx = sqrt(max(ri^2 - (yv[iy] - yi)^2, 0.0))
+    ox = interval_overlap(xc[ix] - dx / 2, xc[ix] + dx / 2, xi - hx, xi + hx)
+    oz = interval_overlap(zc[iz] - dz / 2, zc[iz] + dz / 2, zi - H / 2, zi + H / 2)
+    ωy[ix, iy, iz] = snap(1.0 - (ox / dx) * (oz / dz))
+    return nothing
+end
+
+# z-faces: circle-rectangle area, exact in y and midpoint quadrature in x
+@parallel_indices (ix, iy, iz) function compute_cylinder_z!(ωz, xc, yc, zv, xi, yi, zi, ri, H, dx, dy)
+    covered = 0.0
+    if abs(zv[iz] - zi) <= H / 2
+        nsub = 16
+        for k in 1:nsub
+            x = xc[ix] - dx / 2 + (k - 0.5) * dx / nsub
+            hy = sqrt(max(ri^2 - (x - xi)^2, 0.0))
+            covered += interval_overlap(yc[iy] - dy / 2, yc[iy] + dy / 2, yi - hy, yi + hy)
+        end
+        covered /= nsub * dy
+    end
+    ωz[ix, iy, iz] = snap(1.0 - covered)
+    return nothing
+end
+
+function compute_fractions!(ωx, ωy, ωz, geom::Cylinder, xc, yc, zc, xv, yv, zv, dx, dy, dz)
+    xi, yi, zi = geom.center
+    ri, H = geom.radius, geom.height
+    @parallel (1:size(ωx, 1), 1:size(ωx, 2), 1:size(ωx, 3)) compute_cylinder_x!(ωx, xv, yc, zc, xi, yi, zi, ri, H, dy, dz)
+    @parallel (1:size(ωy, 1), 1:size(ωy, 2), 1:size(ωy, 3)) compute_cylinder_y!(ωy, xc, yv, zc, xi, yi, zi, ri, H, dx, dz)
+    @parallel (1:size(ωz, 1), 1:size(ωz, 2), 1:size(ωz, 3)) compute_cylinder_z!(ωz, xc, yc, zv, xi, yi, zi, ri, H, dx, dy)
+    return nothing
+end
+
+# --- 4. Compound Shape (union via minimum fluid fraction) ---
+function compute_fractions!(ωx, ωy, ωz, geom::CompoundShape, xc, yc, zc, xv, yv, zv, dx, dy, dz)
     fill!(ωx, 1.0)
     fill!(ωy, 1.0)
+    fill!(ωz, 1.0)
 
-    ωx_temp = similar(ωx)
-    ωy_temp = similar(ωy)
+    ωx_temp, ωy_temp, ωz_temp = similar(ωx), similar(ωy), similar(ωz)
 
     for shape in geom.shapes
-        fill!(ωx_temp, 1.0)
-        fill!(ωy_temp, 1.0)
-        
-        compute_fractions!(ωx_temp, ωy_temp, shape, xc, yc, xv, yv, dx, dy)
-        
+        compute_fractions!(ωx_temp, ωy_temp, ωz_temp, shape, xc, yc, zc, xv, yv, zv, dx, dy, dz)
         @. ωx = min(ωx, ωx_temp)
         @. ωy = min(ωy, ωy_temp)
+        @. ωz = min(ωz, ωz_temp)
     end
     return nothing
 end
+
+# --- 5. Point test in global coordinates (used for plotting) ---
+function is_covered(g::Union{Ellipsoid, Cuboid, Airfoil}, x, y, z)
+    theta = deg2rad(g.angle_deg)
+    return is_inside(g, to_body(x, y, z, g.center, cos(theta), sin(theta))...)
+end
+
+function is_covered(g::Cylinder, x, y, z)
+    X, Y, Z = x - g.center[1], y - g.center[2], z - g.center[3]
+    return X^2 + Y^2 <= g.radius^2 && abs(Z) <= g.height / 2
+end
+
+is_covered(g::CompoundShape, x, y, z) = any(s -> is_covered(s, x, y, z), g.shapes)
