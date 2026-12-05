@@ -5,6 +5,8 @@
 
 This repository provides a solver for the Navier Stokes Equations aimed at running on GPU. It is implemented in [Julia](https://julialang.org/).
 
+The documentation is also deployed to Github Pages and can be acessed here: [![Documentation](https://img.shields.io/badge/docs-dev-blue?logo=julia&logoColor=white)](https://pdes-on-gpus-julia-course.github.io/NavierStokesGPU/dev/)
+
 ## Example
 Here are a few visualisations created with the module. These are simulations of different geometries in a wind tunnel.
 
