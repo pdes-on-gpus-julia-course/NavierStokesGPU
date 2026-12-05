@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 mkdir -p logs results
 
-for np in 1 2 4 8 16 32 64; do
+for np in 1 2 4 8 16; do
     nodes=$(( (np + 3) / 4 ))
     tpn=$(( np < 4 ? np : 4 ))
     sbatch -N $nodes --ntasks-per-node=$tpn sbatch_scaling.sh weak 8192

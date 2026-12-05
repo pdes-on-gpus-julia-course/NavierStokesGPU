@@ -70,8 +70,8 @@ Some optimizations are not visible when looking at the memory throughput alone. 
 For solving the pressure equation, an iterative process, we improved performance by specialising kernels, as some arrays only have to be known fro updates for the damping factor $\beta$, which is not done every iteration. By omitting these steps in normal iterations, `residual_fast!` manages to have lower runtime than `residual_and_step!` which does this additional updates.
 
 ### Multiple GPUs
-To extend the performance of the kernels seen above to multiple GPUs, the code uses [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl). The scaling is depicted below, measured on GH200, in reference to the single GPU performance. The weak scaling is good (still 85% of the single GPU efficiency with 64 GPUs), even though it has a slight overhead because of synchronisation.
+To extend the performance of the kernels seen above to multiple GPUs, the code uses [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl). The scaling is depicted below, measured on GH200, in reference to the single GPU performance. The weak scaling is good (still 87% of the single GPU efficiency with 16 GPUs), even though it has a slight overhead because of synchronisation.
 
 <img src="scripts/scaling/results/scaling.png" alt="Scaling results" width="600">
 
-The strong scaling is less good, with only 27% efficiency when using 64 GPUs. This is likely because with 64 GPUs each only works on a small 256x256 grid, causing communication to be relatively more expensive than computation.
+The strong scaling is less good, with a 10× speedup and 63% efficiency on 16 GPUs. With 16 GPUs each only works on a 4096x4096 grid, so communication becomes relatively more expensive than computation.
