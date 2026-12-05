@@ -109,7 +109,7 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
         # pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
         # Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
         # solved iteratively
-        solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, 
+        P, P_new, DP, DP_new = solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, 
                         Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm)
         
 

@@ -13,3 +13,4 @@ scripts/scaling/logs/
 docs/build/
 scripts/benchmark/logs/
 /LocalPreferences.toml
+docs/src/assets/scaling.png

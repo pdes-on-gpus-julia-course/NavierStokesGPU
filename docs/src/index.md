@@ -5,14 +5,40 @@ It simulates flow through a channel past an obstacle, like a cylinder or an airf
 It uses [ParallelStencil.jl](https://github.com/omlins/ParallelStencil.jl) for the kernels
 and [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl) to split the domain across several GPUs.
 
+## Examples
+
+Simulations of different geometries in a wind tunnel:
+
+```@raw html
+<table>
+  <tr>
+    <td><video src="https://github.com/user-attachments/assets/686e8905-9e63-4da8-8788-8a3b9a8594c5" controls muted width="100%"></video></td>
+    <td><video src="https://github.com/user-attachments/assets/460ed9f2-68f7-4ff0-b773-b97f4b8d9d61" controls muted width="100%"></video></td>
+  </tr>
+  <tr>
+    <td><video src="https://github.com/user-attachments/assets/73f272d7-7292-43c1-bc6c-171f0c0a83b9" controls muted width="100%"></video></td>
+    <td><video src="https://github.com/user-attachments/assets/fb8be053-d620-4a07-86ae-bdc93ea90998" controls muted width="100%"></video></td>
+  </tr>
+</table>
+```
+
 ## Model
 
-- A mean pressure gradient `f` drives the flow. The density is 1.
-- Each time step does a combined diffusion and advection step, then a pressure projection (Chorin).
-- Face fluid fractions `ωx, ωy ∈ [0, 1]` represent the obstacle. They weight the fluxes and the pressure Poisson equation.
-- The walls at `y = ±ly/2` are no-slip. The inlet and outlet have fixed pressures.
+- **Equations:** Incompressible momentum and mass conservation (density 1), driven by a mean pressure gradient `f` (``P_\text{in} - P_\text{out} = f l_x``).
+- **Time stepping:** Chorin's projection: a combined viscous and advection step, then a pressure Poisson projection enforcing ``\nabla \cdot \mathbf{q} = 0``.
+- **Obstacles:** Face fluid fractions ``\omega_x, \omega_y \in [0, 1]`` weight the fluxes and the pressure Poisson operator. Fully covered faces (``\omega = 0``) have zero velocity.
+- **Boundary conditions:** No-slip walls at ``y = \pm l_y / 2``, fixed pressures at inlet and outlet, and zero normal velocity gradient before the projection.
+
+## Project structure
+
+- `src/`: core module and solver routines.
+- `scripts/`: run scripts, benchmarks and scaling runs.
+- `test/`: verification tests.
+- `docs/`: this documentation.
 
 ## Installation
+
+Clone the repository, open Julia in the project root and run:
 
 ```julia
 using Pkg

@@ -161,7 +161,7 @@ MPI.Init()
     β = 0.8
     εtol = 1e-10
     me, dims, nprocs, coords, comm= init_global_grid(nx+2, ny+2, 1; select_device=false, init_MPI=false)
-    NS.solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy,
+    P, P_new, DP, DP_new = NS.solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy,
         Vx, Vy, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, 0, comm)
 
     @test P ≈ P0 atol=1e-9
@@ -183,7 +183,7 @@ MPI.Init()
     for iy in 2:ny+2, ix in 2:nx+1
         Vy[ix, iy] = 0.05 * cos(2π * xc[ix-1] / lx) * cos(π * yv[iy-1] / ly)  # 0 on walls
     end
-    NS.solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy,
+    P, P_new, DP, DP_new = NS.solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy,
         Vx, Vy, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, 0, comm)
     @test maximum(abs, P .- P0) > 1e-3
     NS.correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)

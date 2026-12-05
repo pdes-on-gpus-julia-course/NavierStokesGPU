@@ -6,6 +6,7 @@ on:
     paths:
       - "src/**"
       - "docs/**"
+      - "scripts/scaling/results/**"
       - ".github/workflows/Docs.yml"
   pull_request:
   workflow_dispatch:
