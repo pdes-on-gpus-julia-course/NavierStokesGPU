@@ -47,6 +47,24 @@ Here are a few visualisations created with the module. These are simulations of 
 
 The solver runs on a CUDA GPU by default. Without an NVIDIA GPU, switch to the CPU once with `NavierStokesGPU.set_backend_cpu!()` and restart Julia. `set_backend_gpu!()` switches back to GPU. The choice is stored in `LocalPreferences.toml`.
 
+## Validation
+We ran the two verification tests of the [task description](docs/TaskDescription.pdf).
+
+**Plane Poiseuille flow.** Without the cylinder, the flow converges to the analytical profile $V_x = \frac{f}{2\eta}\left(\frac{l_y^2}{4} - y^2\right)$. This is part of the test suite (`test/test2D.jl`).
+
+**Shedding.** `scripts/shedding.jl` runs the cylinder ($\eta = 0.02$, 512x256 grid) for increasing pressure gradients $f$ and records $V_y$ in the wake, behind the cylinder. $Re$ is computed from the mean inlet velocity, and $\sigma$ is the growth rate of the oscillation amplitude $A$ between $t = 150$ and the end of the run.
+
+| $f$ | $Re$ | $A(t=150)$ | $A(\text{end})$ | $\sigma$ | |
+|---:|---:|---:|---:|---:|---|
+| 0.004 | 35.9 | 4.0e-06 | 1.6e-09 | -4.4e-03 | decays |
+| 0.006 | 48.2 | 4.6e-06 | 3.1e-09 | -4.5e-03 | decays |
+| 0.008 | 59.1 | 1.5e-05 | 4.5e-09 | -5.5e-03 | decays |
+| 0.010 | 69.3 | 3.5e-05 | 1.6e-03 | 2.8e-03 | grows |
+| 0.012 | 82.0 | 9.3e-05 | 2.5e-01 | 6.1e-03 | grows |
+| 0.014 | 93.2 | 6.3e-04 | 3.8e-01 | 5.3e-03 | grows |
+
+The growth rate changes sign between $Re = 59$ and $69$, which gives $Re_c \approx 66$ by linear interpolation. As our cylinder is confined (its diameter is not negligible in comparison with the tunnel width), this is above $Re_c \approx 47$ mentioned in the task.
+
 ## Performance
 
 ### Single GPU
