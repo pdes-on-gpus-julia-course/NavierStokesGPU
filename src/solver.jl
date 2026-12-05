@@ -3,25 +3,31 @@
 """
     navier_stokes_2d(; nx=128, ny=64, nt=300, do_visu=true, do_save=true,
                      geometry=Cylinder(1.0, (-5.0, 0.05)), init_mpi=true, finalize_mpi=true,
-                     nvis=20, visu_file="out/navier_stokes_2d.mp4")
+                     nvis=20, visu_file="out/navier_stokes_2d.mp4", η=1e-3, f=1.0, probe=nothing,
+                     save_file="out/NSEGPU_Vc.jld2")
 
 Run the 2D channel flow around `geometry` for `nt` time steps.
 
 `nx` and `ny` set the local grid size on each MPI rank. With `do_visu`, rank 0
 records a frame every `nvis` time steps and writes the animation to `visu_file`. With `do_save`, it writes the
-final velocity magnitude to `out/NSEGPU_Vc.jld2`.
+final velocity magnitude `Vc_g` to `save_file`.
+
+`η` is the kinematic viscosity and `f` the driving pressure gradient.
+
+With `probe = (ix, iy)` (single rank only), it records the velocities on the four faces of cell
+`(ix, iy)` in every time step. With `do_save`, both are written to `save_file` as well.
 
 Returns the global velocity magnitude on rank 0 and `nothing` on other ranks.
 The default cylinder sits slightly off the centreline to trigger vortex shedding.
 """
 @views function navier_stokes_2d(;nx=128, ny=64, nt=300, do_visu=true, do_save=true, geometry=Cylinder(1.0, (-5., 0.05)),
-            init_mpi=true, finalize_mpi=true, nvis=20, visu_file="out/navier_stokes_2d.mp4")
+            init_mpi=true, finalize_mpi=true, nvis=20, visu_file="out/navier_stokes_2d.mp4",
+            η=1e-3, f=1.0, probe=nothing, save_file="out/NSEGPU_Vc.jld2")
                                   
     # physics
     lx   = 20.0     # domain length
     ly   = 10.0     # domain height
-    η    = 1e-3     # fluid viscosity, density ρ = 1
-    f    = 1.0      # pressure gradient in the x direction
+    # η: fluid viscosity (density ρ = 1), f: pressure gradient in the x direction (keyword arguments)
     Pin  = f * lx   # inlet pressure
     Pout = 0.0      # outlet pressure
     # numerics
@@ -81,6 +87,7 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
 
     # initialise figure and visualisation
     if me == 0
+        # Global arrays of values at cell center
         Vc_g = zeros(nxg, nyg)
         Ωz_g = zeros(nxg, nyg) 
         P_g  = zeros(nxg, nyg)
@@ -92,6 +99,8 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
     else
         Vc_g, Ωz_g, P_g = nothing, nothing, nothing
     end
+    probe === nothing || nprocs == 1 || error("probe is only supported on a single rank")
+    t_probe, V_probe = zeros(nt), zeros(nt, 4)
     # time loop
     t = 0.0
     for it in 1:nt
@@ -118,6 +127,12 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
         correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
         
         t += Δt
+        if probe !== nothing
+            ix, iy = probe
+            t_probe[it] = t
+            V_probe[it, 1:2] .= Array(Vx[ix+1:ix+2, iy+1])
+            V_probe[it, 3:4] .= Array(Vy[ix+1, iy+1:iy+2])
+        end
         
         if it % nlog == 0
             # divergence of the fluid flux
@@ -139,7 +154,7 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
     gather!(Array(Vc), Vc_g)
     if do_visu && me === 0; save_viz(anim, filename=visu_file) end
     if do_save && me == 0
-        jldsave("out/NSEGPU_Vc.jld2"; Vc_g)
+        probe === nothing ? jldsave(save_file; Vc_g) : jldsave(save_file; Vc_g, t_probe, V_probe)
     end
     finalize_global_grid(; finalize_MPI=finalize_mpi)
     return Vc_g

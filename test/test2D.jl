@@ -57,7 +57,7 @@ MPI.Init()
     Δt = NS.compute_timestep(Vx, Vy, dx, dy, η, f, comm)
 
     Δta = min(dx / 2.0, dy / 4.0) / 2.1
-    Δtd = min(dx, dy)^2 / η / 4.1
+    Δtd = 1 / (2η * (1 / dx^2 + 1 / dy^2) + 2.0 / dx + 4.0 / dy) / 1.05
     Δtf = sqrt(min(dx, dy) / f) / 2.1
 
     @test Δt ≈ min(Δta, Δtd, Δtf)
@@ -200,6 +200,17 @@ end
     Vc_test = NS.navier_stokes_2d(; nx=nx, ny=ny, nt=50, do_visu=false, do_save=false, init_mpi=false, finalize_mpi=false)
     Vc_ref = load(joinpath(@__DIR__, "ref_NSEGPU_Vc.jld2"), "Vc_g")
     @test maximum(abs.(Vc_ref .- Vc_test)) < 1e-8
+end
+
+# Validation from the end of the task description
+@testset "Poiseuille flow" begin
+    # no cylinder: steady profile Vx = f/(2η) (ly²/4 - y²), task description verification 1
+    η, f, ly, ny = 1.0, 0.1, 10.0, 16
+    Vc = NS.navier_stokes_2d(; nx=32, ny, nt=1200, η, f, geometry=NS.Cylinder(0.0, (-5.0, 0.05)),
+                             do_visu=false, do_save=false, init_mpi=false, finalize_mpi=false)
+    yc = LinRange(-ly/2 + ly/2ny, ly/2 - ly/2ny, ny)
+    Vx = @. f / (2η) * (ly^2 / 4 - yc^2)
+    @test maximum(abs, Vc .- Vx') / maximum(Vx) < 1e-2
 end
 
 MPI.Finalize()
