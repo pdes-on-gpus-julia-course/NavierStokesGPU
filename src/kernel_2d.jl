@@ -106,20 +106,14 @@ function diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy,
     return nothing
 end
 
-# Locally calculate pressure, update fluid fluxes, then update pressure and residual
-# Inline functions are used here to match the intuitive flux formulation,
-# but fluxes do not have to be physically allocated and do not correspond to
-# memory accesses.
+# locally compute the flux
 @inline function flux_1d(ω, V, P_prev, P_curr, Δt, _d)
     return ω * (V - Δt * (P_curr - P_prev) * _d)
 end
 
 # locally compute the new pressure
-# @inline function p_new(P, α, DP, ix, iy)
-#     return P[ix, iy] - α * DP[ix, iy]
-# end
-# for MPI version/ larger P grid
 @inline p_new(P, α, DP, ix, iy) = P[ix+1, iy+1] - α * DP[ix+1, iy+1]
+
 # fuses the calculated of pressure, fluxes and the residue
 @inline function fused_residue(P, P_new, DP, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
     left, right, bot, top = bnd
