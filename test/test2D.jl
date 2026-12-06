@@ -7,7 +7,7 @@ using JLD2
 
 @init_parallel_stencil(Threads, Float64, 2, inbounds=true)
 
-const NS = NavierStokesGPU
+const NS = NavierStokesGPU.D2
 MPI.Init()
 
 @testset "2D Kernel tests" begin
