@@ -4,8 +4,8 @@
 # usage: julia --project scripts/benchmark/bench_kernels.jl [nx] [ny]   (default 1024 1024)
 using NavierStokesGPU, ParallelStencil, ImplicitGlobalGrid, BenchmarkTools, Printf
 import MPI
-const NS = NavierStokesGPU
-@static if NS.USE_GPU
+const NS = NavierStokesGPU.D2
+@static if NavierStokesGPU.USE_GPU
     using CUDA
     @init_parallel_stencil(CUDA, Float64, 2, inbounds=true)
     sync() = CUDA.synchronize()
@@ -17,6 +17,19 @@ include("kernel_baseline.jl")
 
 @parallel_indices (ix, iy) function copy2D!(B, A)
     B[ix, iy] = A[ix, iy]
+    return nothing
+end
+
+# read only: the store never happens, but keeps the reads from being optimised away
+@parallel_indices (ix, iy) function read2D!(C, A, B)
+    s = A[ix, iy] + B[ix, iy]
+    s == -1.0 && (C[ix, iy] = s)
+    return nothing
+end
+
+@parallel_indices (ix, iy) function write2D!(A, B, v)
+    A[ix, iy] = v
+    B[ix, iy] = v
     return nothing
 end
 
@@ -62,22 +75,24 @@ function bench_kernels(nx, ny)
     results = [
         # name                            kernel call                                                             bytes moved
         "copy (T_peak)"                  => timeit(() -> @parallel((1:nx+2, 1:ny+2), copy2D!(P_new, P)),          2 * length(P) * B),
+        "read only (2 arrays)"           => timeit(() -> @parallel((1:nx+2, 1:ny+2), read2D!(DP_new, P, P_new)),  2 * length(P) * B),
+        "write only (2 arrays)"          => timeit(() -> @parallel((1:nx+2, 1:ny+2), write2D!(DP_new, P_new, 1.0)), 2 * length(P) * B),
         "diffuse_velocities! (baseline)" => timeit(() -> diffuse_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd), 2nV * B),
         "advect_velocities! (baseline)"  => timeit(() -> advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, dx, dy, nx, ny, bnd),     2nV * B),
         "diffuse_and_advect_velocities!" => timeit(() -> NS.diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd), 2nV * B),
         # 7 reads (P, DP, QP, ωx, ωy, Vx, Vy) + 4 writes (P_new, RP, ZP, DP_new)
         "residual_and_step!"             => timeit(() -> @parallel((1:nx, 1:ny), NS.residual_and_step!(RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
-                                                         Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)), 11nP * B),
+                                                         Pin, Pout, α, Δt, 1/Δt, _dx, _dy, _dx_half, β, bnd)), 11nP * B),
         # 7 reads + 2 writes (P_new, DP_new)
         "residual_fast!"                 => timeit(() -> @parallel((1:nx, 1:ny), NS.residual_fast!(DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
-                                                         Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)), 9nP * B),
+                                                         Pin, Pout, α, Δt, 1/Δt, _dx, _dy, _dx_half, β, bnd)), 9nP * B),
         # read + write Vx, Vy; read P, ωx, ωy once each
         "correct_velocities!"            => timeit(() -> NS.correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd),
                                                   (2nV + length(P) + length(ωx) + length(ωy)) * B),
         "set_boundary_cells!"            => timeit(() -> NS.set_boundary_cells!(Vx, Vy, nx, ny, bnd),             (4nx + 4ny) * B),
     ]
 
-    @printf("Benchmark on %d × %d grid (Float64, %s):\n", nx, ny, NS.USE_GPU ? "CUDA" : "Threads")
+    @printf("Benchmark on %d × %d grid (Float64, %s):\n", nx, ny, NavierStokesGPU.USE_GPU ? "CUDA" : "Threads")
     for (name, (t, teff)) in results
         @printf("  %-32s %9.3f ms  |  T_eff: %8.2f GB/s\n", name, 1e3t, teff)
     end
