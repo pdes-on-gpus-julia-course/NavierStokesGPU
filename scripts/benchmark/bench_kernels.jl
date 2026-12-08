@@ -57,7 +57,7 @@ function bench_kernels(nx, ny)
 
     P  = @zeros(nx+2, ny+2); P_new  = @zeros(nx+2, ny+2)
     DP = @zeros(nx+2, ny+2); DP_new = @zeros(nx+2, ny+2)
-    RP = @zeros(nx, ny); ZP = @zeros(nx, ny); QP = @zeros(nx, ny)
+    RP = @zeros(nx, ny); ZP = @zeros(nx, ny); QP = @zeros(nx, ny); θ = @zeros(nx, ny)
     Vx = @zeros(nx+3, ny+2); Vx_new = @zeros(nx+3, ny+2)
     Vy = @zeros(nx+2, ny+3); Vy_new = @zeros(nx+2, ny+3)
     ωx = @zeros(nx+1, ny);   ωy = @zeros(nx, ny+1)
@@ -80,12 +80,12 @@ function bench_kernels(nx, ny)
         "diffuse_velocities! (baseline)" => timeit(() -> diffuse_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd), 2nV * B),
         "advect_velocities! (baseline)"  => timeit(() -> advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, dx, dy, nx, ny, bnd),     2nV * B),
         "diffuse_and_advect_velocities!" => timeit(() -> NS.diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd), 2nV * B),
-        # 7 reads (P, DP, QP, ωx, ωy, Vx, Vy) + 4 writes (P_new, RP, ZP, DP_new)
-        "residual_and_step!"             => timeit(() -> @parallel((1:nx, 1:ny), NS.residual_and_step!(RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
-                                                         Pin, Pout, α, Δt, 1/Δt, _dx, _dy, _dx_half, β, bnd)), 11nP * B),
-        # 7 reads + 2 writes (P_new, DP_new)
-        "residual_fast!"                 => timeit(() -> @parallel((1:nx, 1:ny), NS.residual_fast!(DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
-                                                         Pin, Pout, α, Δt, 1/Δt, _dx, _dy, _dx_half, β, bnd)), 9nP * B),
+        # 6 reads (P, DP, QP, θ, ωx, ωy) + 4 writes (P_new, RP, ZP, DP_new)
+        "residual_and_step!"             => timeit(() -> @parallel((1:nx, 1:ny), NS.residual_and_step!(RP, ZP, DP, DP_new, QP, P, P_new, θ, ωx, ωy,
+                                                         Pin, Pout, α, Δt, 1/Δt, _dx, _dy, _dx_half, β, bnd)), 10nP * B),
+        # 6 reads + 2 writes (P_new, DP_new)
+        "residual_fast!"                 => timeit(() -> @parallel((1:nx, 1:ny), NS.residual_fast!(DP, DP_new, QP, P, P_new, θ, ωx, ωy,
+                                                         Pin, Pout, α, Δt, 1/Δt, _dx, _dy, _dx_half, β, bnd)), 8nP * B),
         # read + write Vx, Vy; read P, ωx, ωy once each
         "correct_velocities!"            => timeit(() -> NS.correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd),
                                                   (2nV + length(P) + length(ωx) + length(ωy)) * B),

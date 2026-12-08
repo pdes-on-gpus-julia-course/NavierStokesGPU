@@ -106,29 +106,37 @@ function diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy,
     return nothing
 end
 
-# locally compute the flux
-@inline function flux_1d(ω, V, P_prev, P_curr, Δt, _d)
-    return ω * (V - Δt * (P_curr - P_prev) * _d)
+# divergence of ωV, the velocity part of the residual, constant during the pressure solve
+@parallel_indices (ix, iy) function divergence!(θ, ωx, ωy, Vx, Vy, _dx, _dy)
+    gx, gy = ix + 1, iy + 1
+    θ[ix, iy] = (ωx[ix+1, iy] * Vx[gx+1, gy] - ωx[ix, iy] * Vx[gx, gy]) * _dx +
+                (ωy[ix, iy+1] * Vy[gx, gy+1] - ωy[ix, iy] * Vy[gx, gy]) * _dy
+    return nothing
+end
+
+# locally compute the pressure part of the flux
+@inline function pflux_1d(ω, P_prev, P_curr, _d)
+    return ω * (P_curr - P_prev) * _d
 end
 
 # fuses the calculation of fluxes and the residue, branch free (wall fluxes vanish with ωy = 0)
-@inline function residual(P, ωx, ωy, Vx, Vy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+@inline function residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
     nx = size(P, 1) - 2
     gx, gy = ix + 1, iy + 1
     pc = P[gx, gy]
     at_in, at_out = bnd[1] & (ix == 1), bnd[2] & (ix == nx)
-    qx_0 = flux_1d(ωx[ix,   iy], Vx[gx,   gy], ifelse(at_in, Pin, P[gx-1, gy]), pc, Δt, ifelse(at_in, _dx_half, _dx))
-    qx_1 = flux_1d(ωx[ix+1, iy], Vx[gx+1, gy], pc, ifelse(at_out, Pout, P[gx+1, gy]), Δt, ifelse(at_out, _dx_half, _dx))
-    qy_0 = flux_1d(ωy[ix, iy],   Vy[gx, gy],   P[gx, gy-1], pc, Δt, _dy)
-    qy_1 = flux_1d(ωy[ix, iy+1], Vy[gx, gy+1], pc, P[gx, gy+1], Δt, _dy)
-    return (qx_1 - qx_0) * _dx + (qy_1 - qy_0) * _dy
+    gx_0 = pflux_1d(ωx[ix,   iy], ifelse(at_in, Pin, P[gx-1, gy]), pc, ifelse(at_in, _dx_half, _dx))
+    gx_1 = pflux_1d(ωx[ix+1, iy], pc, ifelse(at_out, Pout, P[gx+1, gy]), ifelse(at_out, _dx_half, _dx))
+    gy_0 = pflux_1d(ωy[ix, iy],   P[gx, gy-1], pc, _dy)
+    gy_1 = pflux_1d(ωy[ix, iy+1], pc, P[gx, gy+1], _dy)
+    return θ[ix, iy] - Δt * ((gx_1 - gx_0) * _dx + (gy_1 - gy_0) * _dy)
 end
 
 # Damping-update iterations (iter % ndrel == 0): fuses RP, ZP, DP and the pressure step in one pass.
 @parallel_indices (ix, iy) function residual_and_step!(
-    RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd
+    RP, ZP, DP, DP_new, QP, P, P_new, θ, ωx, ωy, Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd
     )
-    rp = residual(P, ωx, ωy, Vx, Vy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+    rp = residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
     zp = QP[ix, iy] * rp * _Δt
     dp = DP[ix+1, iy+1] * β + zp
     RP[ix, iy] = rp
@@ -140,9 +148,9 @@ end
 
 # Fast regular iterations without convergence check (iter % ndrel != 0): rp and zp stay strictly in registers
 @parallel_indices (ix, iy) function residual_fast!(
-    DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy, Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd
+    DP, DP_new, QP, P, P_new, θ, ωx, ωy, Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd
 )
-    rp = residual(P, ωx, ωy, Vx, Vy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+    rp = residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
     dp = DP[ix+1, iy+1] * β + QP[ix, iy] * rp * _Δt
     DP_new[ix+1, iy+1] = dp
     P_new[ix+1, iy+1]  = P[ix+1, iy+1] - α * dp
@@ -151,9 +159,9 @@ end
 
 # Damping-update iterations (iter % ndrel == 0): also saves ZP0 = ZP_new - ZP_old in the same pass
 @parallel_indices (ix, iy) function residual_update_damping!(
-    RP, ZP, ZP0, QP, P, ωx, ωy, Vx, Vy, Pin, Pout, Δt, _Δt, _dx, _dy, _dx_half, bnd
+    RP, ZP, ZP0, QP, P, θ, ωx, ωy, Pin, Pout, Δt, _Δt, _dx, _dy, _dx_half, bnd
     )
-    rp = residual(P, ωx, ωy, Vx, Vy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+    rp = residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
     zp_old = ZP[ix, iy]
     zp_new = QP[ix, iy] * rp * _Δt
     RP[ix, iy]  = rp
@@ -183,18 +191,20 @@ macro maybe_hide_communication(hide, bw, block)
 end
 
 """
-    solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy,
+    solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, θ,
                     Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm;
                     hide_comm=false, b_width=(16, 4))
 
 Solve the weighted pressure Poisson equation `Δt ∇⋅(ω∇P) = ∇⋅(ωV)` (Batty et al., 2007).
 It runs a preconditioned, accelerated pseudo-transient iteration until the residual drops below `εtol`.
+`θ` (`nx × ny`) is work space for `∇⋅(ωV)`.
 """
-function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy,
+function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, θ,
                          Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm;
                          hide_comm=false, b_width=(16, 4))
     _dx, _dy, _dx_half, _Δt = 1.0 / dx, 1.0 / dy, 2.0 / dx, 1.0 / Δt
     rng = (1:nx, 1:ny, 1:1)   # 3D ranges, as required by @hide_communication
+    @parallel (1:nx, 1:ny) divergence!(θ, ωx, ωy, Vx, Vy, _dx, _dy)
     # iterate on the stepped pressure P - α DP, so only P needs halo updates
     α = 0.99 * (1 + β)
     @parallel (1:nx, 1:ny) shift_pressure!(P, DP, -α)
@@ -203,14 +213,14 @@ function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx
     for iter in 1:niter
         if iter % ndrel == 0
             @maybe_hide_communication hide_comm b_width begin
-                @parallel rng residual_and_step!(RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
+                @parallel rng residual_and_step!(RP, ZP, DP, DP_new, QP, P, P_new, θ, ωx, ωy,
                                                  Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd)
                 update_halo!(P_new)
             end
             P, P_new = P_new, P
             DP, DP_new = DP_new, DP
 
-            @parallel (1:nx, 1:ny) residual_update_damping!(RP, ZP, ZP0, QP, P, ωx, ωy, Vx, Vy,
+            @parallel (1:nx, 1:ny) residual_update_damping!(RP, ZP, ZP0, QP, P, θ, ωx, ωy,
                                                             Pin, Pout, Δt, _Δt, _dx, _dy, _dx_half, bnd)
 
             if iter % nchck == 0
@@ -235,7 +245,7 @@ function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx
             end
         else
             @maybe_hide_communication hide_comm b_width begin
-                @parallel rng residual_fast!(DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
+                @parallel rng residual_fast!(DP, DP_new, QP, P, P_new, θ, ωx, ωy,
                                              Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd)
                 update_halo!(P_new)
             end
