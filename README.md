@@ -88,11 +88,11 @@ Some optimizations are not visible when looking at the memory throughput alone. 
 For solving the pressure equation, an iterative process, we improved performance by specialising kernels, as some arrays only have to be known fro updates for the damping factor $\beta$, which is not done every iteration. By omitting these steps in normal iterations, `residual_fast!` manages to have lower runtime than `residual_and_step!` which does this additional updates.
 
 ### Multiple GPUs
-To extend the performance of the kernels seen above to multiple GPUs, the code uses [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl). The scaling is depicted below, measured on GH200, in reference to the single GPU performance. The weak scaling is good (still 87% of the single GPU efficiency with 16 GPUs), even though it has a slight overhead because of synchronisation.
+To extend the performance of the kernels seen above to multiple GPUs, the code uses [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl). On more than one GPU, the halo updates are overlapped with the computation of the inner cells using `@hide_communication` from ParallelStencil.jl (disable with `hide_comm=false`). The scaling is depicted below, measured on GH200, in reference to the single GPU performance. The weak scaling is good (still 93% of the single GPU efficiency with 16 GPUs, 88% without hiding communication), even though it has a slight overhead because of synchronisation.
 
 <img src="scripts/scaling/results/scaling.png" alt="Scaling results" width="600">
 
-The strong scaling is less good, with a 10× speedup and 63% efficiency on 16 GPUs. With 16 GPUs each only works on a 4096x4096 grid, so communication becomes relatively more expensive than computation.
+The strong scaling is less good, with a 12.7× speedup and 80% efficiency on 16 GPUs (10.1× and 63% without hiding communication). With 16 GPUs each only works on a 4096x4096 grid, so communication becomes relatively more expensive than computation, which is where hiding it helps most.
 
 ## AI usage
 As this is an educational project, we did not use AI for our code in general. However, it was used in the following aspects: 

@@ -24,9 +24,10 @@ The reference ``T_\text{peak}`` is a plain 2D copy kernel, which reaches 3.23 TB
 ## Multiple GPUs
 
 [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl) splits the domain across GPUs.
+On more than one GPU, the halo updates overlap with the computation of the inner cells (`@hide_communication` from ParallelStencil.jl; disable with `hide_comm=false`).
 The plot shows scaling on GH200 relative to one GPU.
 
 ![Scaling results](assets/scaling.png)
 
-- **Weak scaling** is good: 87% efficiency on 16 GPUs, with a small overhead from synchronisation.
-- **Strong scaling** reaches a 10× speedup (63% efficiency) on 16 GPUs. Each GPU then only works on a 4096×4096 grid, so communication costs more relative to computation.
+- **Weak scaling** is good: 93% efficiency on 16 GPUs (88% without hiding communication), with a small overhead from synchronisation.
+- **Strong scaling** reaches a 12.7× speedup (80% efficiency) on 16 GPUs, against 10.1× (63%) without hiding communication. Each GPU then only works on a 4096×4096 grid, so communication costs more relative to computation, and hiding it helps most.

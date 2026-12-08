@@ -2,16 +2,17 @@
 # Runs a few full time steps with a fixed number of pressure iterations (no early exit),
 # so the work per step only depends on the grid size.
 #
-# usage: julia --project scripts/scaling/scaling.jl <weak|strong> <N> [outfile]
+# usage: julia --project scripts/scaling/scaling.jl <weak|strong> <N> [outfile] [hide]
 #   weak:   N x N cells per GPU
 #   strong: N x N cells in total
+#   hide:   hide the communication (default true; always off on a single GPU)
 using NavierStokesGPU, ParallelStencil, ImplicitGlobalGrid, CUDA, Printf
 import MPI
-const NS = NavierStokesGPU
+const NS = NavierStokesGPU.D2
 @init_parallel_stencil(CUDA, Float64, 2, inbounds=true)
 
 function run_steps!(Vx, Vy, Vx_new, Vy_new, P, P_new, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy,
-                    Pin, Pout, η, f, dx, dy, nx, ny, niter, nt, bnd, me, comm)
+                    Pin, Pout, η, f, dx, dy, nx, ny, niter, nt, bnd, me, comm, hide_comm)
     for it in 1:nt
         Δt = NS.compute_timestep(Vx, Vy, dx, dy, η, f, comm)
         NS.diffuse_and_advect_velocities!(Vx, Vy, Vx_new, Vy_new, Δt, η, dx, dy, nx, ny, bnd)
@@ -19,8 +20,8 @@ function run_steps!(Vx, Vy, Vx_new, Vy_new, P, P_new, DP, DP_new, RP, ZP, ZP0, Q
         Vy, Vy_new = Vy_new, Vy
         # εtol < 0: never converges, always does niter iterations
         NS.solve_pressure!(P, P_new, 0.8, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy,
-                           Pin, Pout, Δt, dx, dy, nx, ny, niter, 20, 10, -1.0, bnd, me, comm)
-        NS.correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
+                           Pin, Pout, Δt, dx, dy, nx, ny, niter, 20, 10, -1.0, bnd, me, comm; hide_comm)
+        NS.correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd; hide_comm)
     end
     CUDA.synchronize()
 end
@@ -28,6 +29,7 @@ end
 function main()
     mode, N = ARGS[1], parse(Int, ARGS[2])
     outfile = length(ARGS) > 2 ? ARGS[3] : "scaling_$mode.csv"
+    hide = length(ARGS) > 3 ? parse(Bool, ARGS[4]) : true
     niter, nt = 1000, 5
 
     MPI.Init()
@@ -37,6 +39,7 @@ function main()
     me, dims, nprocs, coords, comm = init_global_grid(nx+2, ny+2, 1; dimx=d[1], dimy=d[2], dimz=1,
                                                     init_MPI=false, select_device=false)
     nxg, nyg = nx_g() - 2, ny_g() - 2
+    hide_comm = hide && nprocs > 1
 
     lx, ly, η, f = 20.0, 10.0, 1e-3, 1.0
     Pin, Pout = f * lx, 0.0
@@ -63,17 +66,17 @@ function main()
 
     args = (Vx, Vy, Vx_new, Vy_new, P, P_new, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy,
             Pin, Pout, η, f, dx, dy, nx, ny)
-    run_steps!(args..., niter, 1, bnd, me, comm)   # warmup / compilation
+    run_steps!(args..., niter, 1, bnd, me, comm, hide_comm)   # warmup / compilation
 
     MPI.Barrier(comm)
     t0 = time()
-    run_steps!(args..., niter, nt, bnd, me, comm)
+    run_steps!(args..., niter, nt, bnd, me, comm, hide_comm)
     t = MPI.Allreduce(time() - t0, MPI.MAX, comm)
 
     if me == 0
         t_step = t / nt
-        @printf("%s np=%d dims=%dx%d local=%dx%d global=%dx%d  t_step=%.4f s  t_iter=%.4f ms\n",
-                mode, nprocs, dims[1], dims[2], nx, ny, nxg, nyg, t_step, 1e3 * t_step / niter)
+        @printf("%s np=%d dims=%dx%d local=%dx%d global=%dx%d  t_step=%.4f s  t_iter=%.4f ms  hide=%s\n",
+                mode, nprocs, dims[1], dims[2], nx, ny, nxg, nyg, t_step, 1e3 * t_step / niter, hide_comm)
         isfile(outfile) || write(outfile, "mode,np,dimx,dimy,nx,ny,nxg,nyg,niter,t_step\n")
         open(io -> println(io, join((mode, nprocs, dims[1], dims[2], nx, ny, nxg, nyg, niter, t_step), ",")),
              outfile, "a")

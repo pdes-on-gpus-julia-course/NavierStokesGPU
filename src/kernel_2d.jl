@@ -182,29 +182,42 @@ end
     return nothing
 end
 
+# Helper macro, hide communication by preprocessing a piece of width block if hide is true,
+# or don't hide if it's false
+macro maybe_hide_communication(hide, bw, block)
+    esc(:($hide ? (@hide_communication $bw $block) : $block))
+end
+
 """
     solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy,
-                    Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm)
+                    Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm;
+                    hide_comm=false, b_width=(16, 4))
 
 Solve the weighted pressure Poisson equation `Δt ∇⋅(ω∇P) = ∇⋅(ωV)` (Batty et al., 2007).
 It runs a preconditioned, accelerated pseudo-transient iteration until the residual drops below `εtol`.
 """
 function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy,
-                         Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm)
+                         Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm;
+                         hide_comm=false, b_width=(16, 4))
     _dx, _dy, _dx_half = 1.0 / dx, 1.0 / dy, 2.0 / dx
+    rng = (1:nx, 1:ny, 1:1)   # 3D ranges, as required by @hide_communication
     for iter in 1:niter
         α = 0.99 * (1 + β)
         if iter % ndrel == 0
-            @parallel (1:nx, 1:ny) residual_and_step!(RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
-                                                      Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)
+            @maybe_hide_communication hide_comm b_width begin
+                @parallel rng residual_and_step!(RP, ZP, DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
+                                                 Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)
+                update_halo!(P_new, DP_new)
+            end
             P, P_new = P_new, P
             DP, DP_new = DP_new, DP
-            update_halo!(P, DP)
 
-            @parallel (1:nx, 1:ny) residual_update_damping!(RP, ZP, ZP0, DP, QP, P, P_new, ωx, ωy, Vx, Vy,
-                                                            Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)
+            @maybe_hide_communication hide_comm b_width begin
+                @parallel rng residual_update_damping!(RP, ZP, ZP0, DP, QP, P, P_new, ωx, ωy, Vx, Vy,
+                                                       Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)
+                update_halo!(P_new)
+            end
             P, P_new = P_new, P
-            update_halo!(P)
 
             if iter % nchck == 0
                 err = MPI.Allreduce(maximum(abs, RP), MPI.MAX, comm)
@@ -223,11 +236,13 @@ function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx
             @parallel (1:nx, 1:ny) update_dp!(DP, ZP, β)
             update_halo!(DP)
         else
-            @parallel (1:nx, 1:ny) residual_fast!(DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
-                                                  Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)
+            @maybe_hide_communication hide_comm b_width begin
+                @parallel rng residual_fast!(DP, DP_new, QP, P, P_new, ωx, ωy, Vx, Vy,
+                                             Pin, Pout, α, Δt, _dx, _dy, _dx_half, β, bnd)
+                update_halo!(P_new, DP_new)
+            end
             P, P_new = P_new, P
             DP, DP_new = DP_new, DP
-            update_halo!(P, DP)
         end
     end
     # the swaps above are local to this function, so return the current arrays
@@ -235,7 +250,7 @@ function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx
 end
 
 
-@parallel_indices (ix, iy) function correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half, bnd)
+@inline function correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half, bnd, ix, iy)
     nx = size(P, 1) - 2
     gx, gy = ix + 1, iy + 1
     vx_new = if bnd[1] && ix == 1
@@ -249,24 +264,37 @@ end
     return nothing
 end
 
-@parallel_indices (ix, iy) function correct_vy!(Vy, P, ωy, Δt, _dy)
+@inline function correct_vy!(Vy, P, ωy, Δt, _dy, ix, iy)
     gx, gy = ix + 1, iy + 1
     vy_new = Vy[gx, gy] - Δt * (P[gx, gy] - P[gx, gy-1]) * _dy
     Vy[gx, gy] = ωy[ix, iy] > 0 ? vy_new : 0.0
     return nothing
 end
 
+@parallel_indices (ix, iy) function correct_v!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd)
+    nx, ny = size(P, 1) - 2, size(P, 2) - 2
+    if ix <= nx + 1 && iy <= ny
+        correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half, bnd, ix, iy)
+    end
+    # wall faces stay at 0 only on the global boundary
+    if ix <= nx && !(bnd[3] && iy == 1) && !(bnd[4] && iy == ny + 1)
+        correct_vy!(Vy, P, ωy, Δt, _dy, ix, iy)
+    end
+    return nothing
+end
+
 """
-    correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
+    correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd; hide_comm=false, b_width=(16, 4))
 
 Subtract `Δt ∇P` from the velocity so the flow is divergence free. Sets the velocity to zero on covered faces.
+With `hide_comm`, the halo update overlaps with the computation of the inner faces.
 """
-function correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
+function correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd; hide_comm=false, b_width=(16, 4))
     _dx, _dy, _dx_half = 1.0 / dx, 1.0 / dy, 2.0 / dx
-    @parallel (1:nx+1, 1:ny) correct_vx!(Vx, P, ωx, Pin, Pout, Δt, _dx, _dx_half, bnd)
-    iy_lo = bnd[3] ? 2 : 1          # wall faces stay at 0 only on the global boundary
-    iy_hi = bnd[4] ? ny : ny + 1
-    @parallel (1:nx, iy_lo:iy_hi) correct_vy!(Vy, P, ωy, Δt, _dy)
-    update_halo!(Vx, Vy)
+    rng = (1:nx+1, 1:ny+1, 1:1)
+    @maybe_hide_communication hide_comm b_width begin
+        @parallel rng correct_v!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd)
+        update_halo!(Vx, Vy)
+    end
     return nothing
 end
