@@ -72,16 +72,16 @@ Effective memory throughput $T_\text{eff}$ of each kernel on a 16384x16384 grid 
 
 | Kernel | Time [ms] | $T_\text{eff}$ [GB/s] | % of $T_\text{peak}$ |
 |---|---:|---:|---:|
-| copy ($T_\text{peak}$) | 1.335 | 3219 | 100% |
-| read only (2 arrays) | 1.143 | 3757 | 117% |
-| write only (2 arrays) | 1.163 | 3695 | 115% |
-| `diffuse_velocities!` (baseline) | 2.775 | 3096 | 96% |
-| `advect_velocities!` (baseline) | 2.742 | 3133 | 97% |
-| `diffuse_and_advect_velocities!` | 2.772 | 3100 | 96% |
-| `residual_and_step!` | 5.941 | 3614 | 112% |
-| `residual_fast!` | 4.692 | 3661 | 114% |
-| `correct_velocities!` | 4.862 | 3093 | 96% |
-| `set_boundary_cells!` | 0.024 | 43 | – |
+| copy ($T_\text{peak}$) | 1.335 | 3218 | 100% |
+| read only (2 arrays) | 1.145 | 3753 | 117% |
+| write only (2 arrays) | 1.161 | 3700 | 115% |
+| `diffuse_velocities!` (baseline) | 2.769 | 3104 | 96% |
+| `advect_velocities!` (baseline) | 2.737 | 3140 | 98% |
+| `diffuse_and_advect_velocities!` | 2.767 | 3105 | 97% |
+| `residual_and_step!` | 5.648 | 3422 | 106% |
+| `residual_fast!` | 4.469 | 3364 | 105% |
+| `correct_velocities!` | 4.866 | 3090 | 96% |
+| `set_boundary_cells!` | 0.024 | 44 | – |
 
 Some optimizations are not visible when looking at the memory throughput alone. We performed kernel fusion to further decrease memory accesses, which was highly successful. Both `diffuse_velocities!` and `advect_velocities!` are by themselves well optimised with a high $T_\text{eff}$, but having both separate leads to unnecessary memory accesses. Both were fused into `diffuse_and_advect_velocities!` which takes as long as either baseline kernel alone, effectively halving the velocity update cost. Note that a slight change in the algorithm was necessary to allow this optimization to be performed.
 
@@ -93,7 +93,7 @@ Another optimization is operating on the shifted pressure $\tilde{P} = P - \alph
 
 The velocity part of the residual, $\nabla \cdot (\omega \mathbf{V})$, does not depend on the pressure and stays constant during the pressure solve. It is computed once per solve (function `divergence!`), meaning each subsequent kernel can then read this one array instead of both $V_x$ and $V_y$.
 
-The residual kernels exceed $T_\text{peak}$ because their traffic is read heavy: they read 6 arrays and write only 2 (`residual_fast!`) or 4 (`residual_and_step!`), while the copy reads and writes equally. The read-only (3.76 TB/s) and write-only (3.70 TB/s) kernels show that a less equal mix is faster, which these kernels can benefit from.
+The preconditioner $Q_P = 1 / \left((\omega_{x,0} + \omega_{x,1})/\Delta x^2 + (\omega_{y,0} + \omega_{y,1})/\Delta y^2\right)$ only depends on the face fractions, which the residual kernels already read, meaning it can easily be locally recomputed. It introduces an expensive floating point division, which means one has to be careful to not become compute bound, but this is no issue here given that we still achieve a high $T_\text{eff}$. In fact, the residual kernels exceed $T_\text{peak}$ because their traffic is read heavy: they read 5 arrays and write only 2 (`residual_fast!`) or 4 (`residual_and_step!`), while the copy reads and writes equally. The read-only (3.75 TB/s) and write-only (3.70 TB/s) kernels show that a less equal mix is faster, which these kernels can benefit from.
 
 
 ### Multiple GPUs

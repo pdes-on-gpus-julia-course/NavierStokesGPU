@@ -11,7 +11,7 @@ import MPI
 const NS = NavierStokesGPU.D2
 @init_parallel_stencil(CUDA, Float64, 2, inbounds=true)
 
-function run_steps!(Vx, Vy, Vx_new, Vy_new, P, P_new, DP, DP_new, RP, ZP, ZP0, QP, θ, ωx, ωy,
+function run_steps!(Vx, Vy, Vx_new, Vy_new, P, P_new, DP, DP_new, RP, ZP, ZP0, θ, ωx, ωy,
                     Pin, Pout, η, f, dx, dy, nx, ny, niter, nt, bnd, me, comm, hide_comm)
     for it in 1:nt
         Δt = NS.compute_timestep(Vx, Vy, dx, dy, η, f, comm)
@@ -19,7 +19,7 @@ function run_steps!(Vx, Vy, Vx_new, Vy_new, P, P_new, DP, DP_new, RP, ZP, ZP0, Q
         Vx, Vx_new = Vx_new, Vx
         Vy, Vy_new = Vy_new, Vy
         # εtol < 0: never converges, always does niter iterations
-        NS.solve_pressure!(P, P_new, 0.8, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, θ,
+        NS.solve_pressure!(P, P_new, 0.8, DP, DP_new, RP, ZP, ZP0, ωx, ωy, Vx, Vy, θ,
                            Pin, Pout, Δt, dx, dy, nx, ny, niter, 20, 10, -1.0, bnd, me, comm; hide_comm)
         NS.correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd; hide_comm)
     end
@@ -51,7 +51,7 @@ function main()
 
     P  = @zeros(nx+2, ny+2); P_new  = @zeros(nx+2, ny+2)
     DP = @zeros(nx+2, ny+2); DP_new = @zeros(nx+2, ny+2)
-    RP = @zeros(nx, ny); ZP = @zeros(nx, ny); ZP0 = @zeros(nx, ny); QP = @zeros(nx, ny); θ = @zeros(nx, ny)
+    RP = @zeros(nx, ny); ZP = @zeros(nx, ny); ZP0 = @zeros(nx, ny); θ = @zeros(nx, ny)
     Vx = @zeros(nx+3, ny+2); Vx_new = @zeros(nx+3, ny+2)
     Vy = @zeros(nx+2, ny+3); Vy_new = @zeros(nx+2, ny+3)
     ωx = @zeros(nx+1, ny);   ωy = @zeros(nx, ny+1)
@@ -59,12 +59,10 @@ function main()
     NS.compute_fractions!(ωx, ωy, NS.Cylinder(1.0, (-5.0, 0.05)), xc, yc, xv, yv, dx, dy)
     bnd[3] && (ωy[:, 1]   .= 0.0)
     bnd[4] && (ωy[:, end] .= 0.0)
-    @. QP = (ωx[1:end-1, :] + ωx[2:end, :]) / dx^2 + (ωy[:, 1:end-1] + ωy[:, 2:end]) / dy^2
-    @. QP = ifelse(QP > 0, inv(QP), 0.0)
     @views @. P[2:end-1, 2:end-1] = Pin + (Pout - Pin) * (xc + lx/2) / lx + 0 * yc'
     update_halo!(P)
 
-    args = (Vx, Vy, Vx_new, Vy_new, P, P_new, DP, DP_new, RP, ZP, ZP0, QP, θ, ωx, ωy,
+    args = (Vx, Vy, Vx_new, Vy_new, P, P_new, DP, DP_new, RP, ZP, ZP0, θ, ωx, ωy,
             Pin, Pout, η, f, dx, dy, nx, ny)
     run_steps!(args..., niter, 1, bnd, me, comm, hide_comm)   # warmup / compilation
 

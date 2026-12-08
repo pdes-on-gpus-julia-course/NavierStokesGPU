@@ -119,26 +119,32 @@ end
     return ω * (P_curr - P_prev) * _d
 end
 
-# fuses the calculation of fluxes and the residue, branch free (wall fluxes vanish with ωy = 0)
+# fuses the calculation of fluxes, the residue and the preconditioner, branch free (wall fluxes vanish with ωy = 0)
 @inline function residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
     nx = size(P, 1) - 2
     gx, gy = ix + 1, iy + 1
     pc = P[gx, gy]
+    ωx_0, ωx_1, ωy_0, ωy_1 = ωx[ix, iy], ωx[ix+1, iy], ωy[ix, iy], ωy[ix, iy+1]
     at_in, at_out = bnd[1] & (ix == 1), bnd[2] & (ix == nx)
-    gx_0 = pflux_1d(ωx[ix,   iy], ifelse(at_in, Pin, P[gx-1, gy]), pc, ifelse(at_in, _dx_half, _dx))
-    gx_1 = pflux_1d(ωx[ix+1, iy], pc, ifelse(at_out, Pout, P[gx+1, gy]), ifelse(at_out, _dx_half, _dx))
-    gy_0 = pflux_1d(ωy[ix, iy],   P[gx, gy-1], pc, _dy)
-    gy_1 = pflux_1d(ωy[ix, iy+1], pc, P[gx, gy+1], _dy)
-    return θ[ix, iy] - Δt * ((gx_1 - gx_0) * _dx + (gy_1 - gy_0) * _dy)
+    gx_0 = pflux_1d(ωx_0, ifelse(at_in, Pin, P[gx-1, gy]), pc, ifelse(at_in, _dx_half, _dx))
+    gx_1 = pflux_1d(ωx_1, pc, ifelse(at_out, Pout, P[gx+1, gy]), ifelse(at_out, _dx_half, _dx))
+    gy_0 = pflux_1d(ωy_0, P[gx, gy-1], pc, _dy)
+    gy_1 = pflux_1d(ωy_1, pc, P[gx, gy+1], _dy)
+    rp = θ[ix, iy] - Δt * ((gx_1 - gx_0) * _dx + (gy_1 - gy_0) * _dy)
+    # preconditioner: 2 / Gershgorin row sum of the weighted Poisson operator, zero in covered cells
+    s  = (ωx_0 + ωx_1) * _dx * _dx + (ωy_0 + ωy_1) * _dy * _dy
+    qp = ifelse(s > 0.0, inv(s), 0.0)
+    return rp, qp
 end
 
 # Damping-update iterations (iter % ndrel == 0): fuses RP, ZP, DP and the pressure step in one pass.
 @parallel_indices (ix, iy) function residual_and_step!(
-    RP, ZP, DP, DP_new, QP, P, P_new, θ, ωx, ωy, Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd
+    RP, ZP, DP, DP_new, P, P_new, θ, ωx, ωy, Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd
     )
-    rp = residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
-    zp = QP[ix, iy] * rp * _Δt
-    dp = DP[ix+1, iy+1] * β + zp
+    dp_old = DP[ix+1, iy+1]     # load before the residual, so the division does not delay it
+    rp, qp = residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+    zp = qp * rp * _Δt
+    dp = dp_old * β + zp
     RP[ix, iy] = rp
     ZP[ix, iy] = zp
     DP_new[ix+1, iy+1] = dp
@@ -148,10 +154,11 @@ end
 
 # Fast regular iterations without convergence check (iter % ndrel != 0): rp and zp stay strictly in registers
 @parallel_indices (ix, iy) function residual_fast!(
-    DP, DP_new, QP, P, P_new, θ, ωx, ωy, Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd
+    DP, DP_new, P, P_new, θ, ωx, ωy, Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd
 )
-    rp = residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
-    dp = DP[ix+1, iy+1] * β + QP[ix, iy] * rp * _Δt
+    dp_old = DP[ix+1, iy+1]     # load before the residual, so the division does not delay it
+    rp, qp = residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+    dp = dp_old * β + qp * rp * _Δt
     DP_new[ix+1, iy+1] = dp
     P_new[ix+1, iy+1]  = P[ix+1, iy+1] - α * dp
     return nothing
@@ -159,11 +166,11 @@ end
 
 # Damping-update iterations (iter % ndrel == 0): also saves ZP0 = ZP_new - ZP_old in the same pass
 @parallel_indices (ix, iy) function residual_update_damping!(
-    RP, ZP, ZP0, QP, P, θ, ωx, ωy, Pin, Pout, Δt, _Δt, _dx, _dy, _dx_half, bnd
+    RP, ZP, ZP0, P, θ, ωx, ωy, Pin, Pout, Δt, _Δt, _dx, _dy, _dx_half, bnd
     )
-    rp = residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
-    zp_old = ZP[ix, iy]
-    zp_new = QP[ix, iy] * rp * _Δt
+    zp_old = ZP[ix, iy]         # load before the residual, so the division does not delay it
+    rp, qp = residual(P, θ, ωx, ωy, Pin, Pout, Δt, _dx, _dy, _dx_half, bnd, ix, iy)
+    zp_new = qp * rp * _Δt
     RP[ix, iy]  = rp
     ZP[ix, iy]  = zp_new
     ZP0[ix, iy] = zp_new - zp_old
@@ -191,7 +198,7 @@ macro maybe_hide_communication(hide, bw, block)
 end
 
 """
-    solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, θ,
+    solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, ωx, ωy, Vx, Vy, θ,
                     Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm;
                     hide_comm=false, b_width=(16, 4))
 
@@ -199,7 +206,7 @@ Solve the weighted pressure Poisson equation `Δt ∇⋅(ω∇P) = ∇⋅(ωV)` 
 It runs a preconditioned, accelerated pseudo-transient iteration until the residual drops below `εtol`.
 `θ` (`nx × ny`) is work space for `∇⋅(ωV)`.
 """
-function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, θ,
+function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, ωx, ωy, Vx, Vy, θ,
                          Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm;
                          hide_comm=false, b_width=(16, 4))
     _dx, _dy, _dx_half, _Δt = 1.0 / dx, 1.0 / dy, 2.0 / dx, 1.0 / Δt
@@ -213,14 +220,14 @@ function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx
     for iter in 1:niter
         if iter % ndrel == 0
             @maybe_hide_communication hide_comm b_width begin
-                @parallel rng residual_and_step!(RP, ZP, DP, DP_new, QP, P, P_new, θ, ωx, ωy,
+                @parallel rng residual_and_step!(RP, ZP, DP, DP_new, P, P_new, θ, ωx, ωy,
                                                  Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd)
                 update_halo!(P_new)
             end
             P, P_new = P_new, P
             DP, DP_new = DP_new, DP
 
-            @parallel (1:nx, 1:ny) residual_update_damping!(RP, ZP, ZP0, QP, P, θ, ωx, ωy,
+            @parallel (1:nx, 1:ny) residual_update_damping!(RP, ZP, ZP0, P, θ, ωx, ωy,
                                                             Pin, Pout, Δt, _Δt, _dx, _dy, _dx_half, bnd)
 
             if iter % nchck == 0
@@ -245,7 +252,7 @@ function solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx
             end
         else
             @maybe_hide_communication hide_comm b_width begin
-                @parallel rng residual_fast!(DP, DP_new, QP, P, P_new, θ, ωx, ωy,
+                @parallel rng residual_fast!(DP, DP_new, P, P_new, θ, ωx, ωy,
                                              Pin, Pout, α, Δt, _Δt, _dx, _dy, _dx_half, β, bnd)
                 update_halo!(P_new)
             end

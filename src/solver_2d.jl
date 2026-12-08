@@ -67,7 +67,6 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
     RP   = @zeros(nx, ny)     # continuity residual
     ZP   = @zeros(nx, ny)     # preconditioned residual
     ZP0  = @zeros(nx, ny)     # preconditioned residual history
-    QP   = @zeros(nx, ny)     # preconditioner
     θ̇    = @zeros(nx, ny)     # velocity divergence
 
     # water volume fractions of the faces, zero on the walls
@@ -81,10 +80,6 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
     bnd[3] && (ωy[:, 1]   .= 0.0)
     bnd[4] && (ωy[:, end] .= 0.0)
 
-    # preconditioner: 2 / Gershgorin row sum of the weighted Poisson operator, scaled by Δt in the iterations
-    # zero in the cells completely covered by the cylinder
-    @. QP = (ωx[1:end-1, :] + ωx[2:end, :]) / dx^2 + (ωy[:, 1:end-1] + ωy[:, 2:end]) / dy^2
-    @. QP = ifelse(QP > 0, inv(QP), 0.0)
     # initial guess: linear pressure profile
     @. P[2:end-1, 2:end-1] = Pin + (Pout - Pin) * (xc + lx / 2) / lx + 0 * yc'
     update_halo!(P)
@@ -122,7 +117,7 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
         # pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
         # Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
         # solved iteratively
-        P, P_new, DP, DP_new = solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, θ̇, 
+        P, P_new, DP, DP_new = solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, ωx, ωy, Vx, Vy, θ̇, 
                         Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm; hide_comm)
         
 
