@@ -68,21 +68,24 @@ The growth rate changes sign between $Re = 59$ and $69$, which gives $Re_c \appr
 ## Performance
 
 ### Single GPU
-Effective memory throughput $T_\text{eff}$ of each kernel on a 16384x16384 grid on one GH200, measured with `scripts/benchmark/bench_kernels.jl`. $T_\text{eff}$ counts every array that a kernel must read or write once. The reference $T_\text{peak}$ is a plain 2D copy kernel, achieving 3.22 TB/s.
+Effective memory throughput $T_\text{eff}$ of each kernel on one GH200, on a 16384x16384 grid in 2D and a 640x640x640 grid in 3D (similar number of cells), measured with `scripts/benchmark/bench_kernels.jl` and `scripts/benchmark/bench_kernels_3d.jl`. $T_\text{eff}$ counts every array that a kernel must read or write once. The reference $T_\text{peak}$ is a plain copy kernel of the same dimension, achieving 3.22 TB/s in 2D and 3.16 TB/s in 3D.
 
-| Kernel | Time [ms] | $T_\text{eff}$ [GB/s] | % of $T_\text{peak}$ |
-|---|---:|---:|---:|
-| copy ($T_\text{peak}$) | 1.335 | 3218 | 100% |
-| read only (2 arrays) | 1.145 | 3753 | 117% |
-| write only (2 arrays) | 1.161 | 3700 | 115% |
-| `diffuse_velocities!` (baseline) | 2.769 | 3104 | 96% |
-| `advect_velocities!` (baseline) | 2.737 | 3140 | 98% |
-| `diffuse_and_advect_velocities!` | 2.767 | 3105 | 97% |
-| `residual_and_step!` | 5.648 | 3422 | 106% |
-| `residual_fast!` | 4.469 | 3364 | 105% |
-| `correct_velocities!` | 4.866 | 3090 | 96% |
-| `set_boundary_cells!` | 0.024 | 44 | – |
+<table>
+  <tr><th rowspan="2">Kernel</th><th colspan="3">2D (16384²)</th><th colspan="3">3D (640³)</th></tr>
+  <tr><th>Time [ms]</th><th>T<sub>eff</sub> [GB/s]</th><th>% of T<sub>peak</sub></th><th>Time [ms]</th><th>T<sub>eff</sub> [GB/s]</th><th>% of T<sub>peak</sub></th></tr>
+  <tr><td>copy (T<sub>peak</sub>)</td><td align="right">1.335</td><td align="right">3218</td><td align="right">100%</td><td align="right">1.339</td><td align="right">3162</td><td align="right">100%</td></tr>
+  <tr><td>read only (2 arrays)</td><td align="right">1.145</td><td align="right">3753</td><td align="right">117%</td><td align="right">1.206</td><td align="right">3511</td><td align="right">111%</td></tr>
+  <tr><td>write only (2 arrays)</td><td align="right">1.161</td><td align="right">3700</td><td align="right">115%</td><td align="right">1.169</td><td align="right">3621</td><td align="right">115%</td></tr>
+  <tr><td><code>diffuse_velocities!</code> (baseline)</td><td align="right">2.769</td><td align="right">3104</td><td align="right">96%</td><td align="right">–</td><td align="right">–</td><td align="right">–</td></tr>
+  <tr><td><code>advect_velocities!</code> (baseline)</td><td align="right">2.737</td><td align="right">3140</td><td align="right">98%</td><td align="right">–</td><td align="right">–</td><td align="right">–</td></tr>
+  <tr><td><code>diffuse_and_advect_velocities!</code></td><td align="right">2.767</td><td align="right">3105</td><td align="right">97%</td><td align="right">6.456</td><td align="right">1971</td><td align="right">62%</td></tr>
+  <tr><td><code>residual_and_step!</code></td><td align="right">5.648</td><td align="right">3422</td><td align="right">106%</td><td align="right">6.976</td><td align="right">3006</td><td align="right">95%</td></tr>
+  <tr><td><code>residual_fast!</code></td><td align="right">4.469</td><td align="right">3364</td><td align="right">105%</td><td align="right">5.945</td><td align="right">2822</td><td align="right">89%</td></tr>
+  <tr><td><code>correct_velocities!</code></td><td align="right">4.866</td><td align="right">3090</td><td align="right">96%</td><td align="right">8.066</td><td align="right">2621</td><td align="right">83%</td></tr>
+  <tr><td><code>set_boundary_cells!</code></td><td align="right">0.024</td><td align="right">44</td><td align="right">–</td><td align="right">0.208</td><td align="right">284</td><td align="right">–</td></tr>
+</table>
 
+#### 2D
 Some optimizations are not visible when looking at the memory throughput alone. We performed kernel fusion to further decrease memory accesses, which was highly successful. Both `diffuse_velocities!` and `advect_velocities!` are by themselves well optimised with a high $T_\text{eff}$, but having both separate leads to unnecessary memory accesses. Both were fused into `diffuse_and_advect_velocities!` which takes as long as either baseline kernel alone, effectively halving the velocity update cost. Note that a slight change in the algorithm was necessary to allow this optimization to be performed.
 
 `set_boundary_cells!` only touches the boundary, so its time is limited by the kernel launch overhead, not by memory bandwidth.
@@ -95,6 +98,8 @@ The velocity part of the residual, $\nabla \cdot (\omega \mathbf{V})$, does not 
 
 The preconditioner $Q_P = 1 / \left((\omega_{x,0} + \omega_{x,1})/\Delta x^2 + (\omega_{y,0} + \omega_{y,1})/\Delta y^2\right)$ only depends on the face fractions, which the residual kernels already read, meaning it can easily be locally recomputed. It introduces an expensive floating point division, which means one has to be careful to not become compute bound, but this is no issue here given that we still achieve a high $T_\text{eff}$. In fact, the residual kernels exceed $T_\text{peak}$ because their traffic is read heavy: they read 5 arrays and write only 2 (`residual_fast!`) or 4 (`residual_and_step!`), while the copy reads and writes equally. The read-only (3.75 TB/s) and write-only (3.70 TB/s) kernels show that a less equal mix is faster, which these kernels can benefit from.
 
+#### 3D
+From the table it's visible that the 3D kernels are less efficient than the 2D kernels above. This is particularly true for `diffuse_and_advect_velocities!`, which only reaches 62% of $T_\text{peak}$ because each cell has more neighbours in 3D, causing cache thrashing and additional loads of the same data. The less than optimal performance of this kernel is not severe, as each timestep only requires this kernel once, while multiple iterations of the pressure kernels are required, making them dominant. The pressure kernels generalise better to 3D, even though they now only achieve about 90% of $T_\text{peak}$ instead of exceeding it.
 
 ### Multiple GPUs
 To extend the performance of the kernels seen above to multiple GPUs, the code uses [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl). On more than one GPU, the halo updates are overlapped with the computation of the inner cells using `@hide_communication` from ParallelStencil.jl (disable with `hide_comm=false`). The scaling is depicted below, measured on GH200, in reference to the single GPU performance. The weak scaling is good (still 94% of the single GPU efficiency with 16 GPUs, 92% without hiding communication), even though it has a slight overhead because of synchronisation.

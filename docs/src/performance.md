@@ -2,22 +2,28 @@
 
 ## Single GPU
 
-Effective memory throughput ``T_\text{eff}`` of each kernel on a 16384×16384 grid on one GH200, measured with `scripts/benchmark/bench_kernels.jl`.
+Effective memory throughput ``T_\text{eff}`` of each kernel on one GH200, on a 16384×16384 grid in 2D and a 640×640×640 grid in 3D (similar number of cells), measured with `scripts/benchmark/bench_kernels.jl` and `scripts/benchmark/bench_kernels_3d.jl`.
 ``T_\text{eff}`` counts every array a kernel must read or write once.
-The reference ``T_\text{peak}`` is a plain 2D copy kernel, which reaches 3.22 TB/s.
+The reference ``T_\text{peak}`` is a plain copy kernel of the same dimension, which reaches 3.22 TB/s in 2D and 3.16 TB/s in 3D.
 
-| Kernel | Time [ms] | ``T_\text{eff}`` [GB/s] | % of ``T_\text{peak}`` |
-|:---|---:|---:|---:|
-| copy (``T_\text{peak}``) | 1.335 | 3218 | 100% |
-| read only (2 arrays) | 1.145 | 3753 | 117% |
-| write only (2 arrays) | 1.161 | 3700 | 115% |
-| `diffuse_velocities!` (baseline) | 2.769 | 3104 | 96% |
-| `advect_velocities!` (baseline) | 2.737 | 3140 | 98% |
-| `diffuse_and_advect_velocities!` | 2.767 | 3105 | 97% |
-| `residual_and_step!` | 5.648 | 3422 | 106% |
-| `residual_fast!` | 4.469 | 3364 | 105% |
-| `correct_velocities!` | 4.866 | 3090 | 96% |
-| `set_boundary_cells!` | 0.024 | 44 | – |
+```@raw html
+<table>
+  <tr><th rowspan="2">Kernel</th><th colspan="3">2D (16384²)</th><th colspan="3">3D (640³)</th></tr>
+  <tr><th>Time [ms]</th><th>T<sub>eff</sub> [GB/s]</th><th>% of T<sub>peak</sub></th><th>Time [ms]</th><th>T<sub>eff</sub> [GB/s]</th><th>% of T<sub>peak</sub></th></tr>
+  <tr><td>copy (T<sub>peak</sub>)</td><td align="right">1.335</td><td align="right">3218</td><td align="right">100%</td><td align="right">1.339</td><td align="right">3162</td><td align="right">100%</td></tr>
+  <tr><td>read only (2 arrays)</td><td align="right">1.145</td><td align="right">3753</td><td align="right">117%</td><td align="right">1.206</td><td align="right">3511</td><td align="right">111%</td></tr>
+  <tr><td>write only (2 arrays)</td><td align="right">1.161</td><td align="right">3700</td><td align="right">115%</td><td align="right">1.169</td><td align="right">3621</td><td align="right">115%</td></tr>
+  <tr><td><code>diffuse_velocities!</code> (baseline)</td><td align="right">2.769</td><td align="right">3104</td><td align="right">96%</td><td align="right">–</td><td align="right">–</td><td align="right">–</td></tr>
+  <tr><td><code>advect_velocities!</code> (baseline)</td><td align="right">2.737</td><td align="right">3140</td><td align="right">98%</td><td align="right">–</td><td align="right">–</td><td align="right">–</td></tr>
+  <tr><td><code>diffuse_and_advect_velocities!</code></td><td align="right">2.767</td><td align="right">3105</td><td align="right">97%</td><td align="right">6.456</td><td align="right">1971</td><td align="right">62%</td></tr>
+  <tr><td><code>residual_and_step!</code></td><td align="right">5.648</td><td align="right">3422</td><td align="right">106%</td><td align="right">6.976</td><td align="right">3006</td><td align="right">95%</td></tr>
+  <tr><td><code>residual_fast!</code></td><td align="right">4.469</td><td align="right">3364</td><td align="right">105%</td><td align="right">5.945</td><td align="right">2822</td><td align="right">89%</td></tr>
+  <tr><td><code>correct_velocities!</code></td><td align="right">4.866</td><td align="right">3090</td><td align="right">96%</td><td align="right">8.066</td><td align="right">2621</td><td align="right">83%</td></tr>
+  <tr><td><code>set_boundary_cells!</code></td><td align="right">0.024</td><td align="right">44</td><td align="right">–</td><td align="right">0.208</td><td align="right">284</td><td align="right">–</td></tr>
+</table>
+```
+
+### 2D
 
 - **Kernel fusion:** `diffuse_velocities!` and `advect_velocities!` each reach a high ``T_\text{eff}``, but running them separately reads the same arrays twice. The fused `diffuse_and_advect_velocities!` takes as long as either one alone, which halves the cost of the velocity update. This required a slight change to the algorithm.
 - **Pressure solver:** Some arrays are only needed to update the damping factor ``\beta``, which does not happen every iteration. `residual_fast!` skips this work and is faster than `residual_and_step!`, which does it.
@@ -28,6 +34,10 @@ The reference ``T_\text{peak}`` is a plain 2D copy kernel, which reaches 3.22 TB
 
 The residual kernels exceed ``T_\text{peak}`` because their traffic is read heavy: they read 5 arrays and write only 2 (`residual_fast!`) or 4 (`residual_and_step!`), while the copy reads and writes equally.
 The read-only (3.75 TB/s) and write-only (3.70 TB/s) kernels show that a less equal mix is faster, which these kernels can benefit from.
+
+### 3D
+
+From the table it's visible that the 3D kernels are less efficient than the 2D kernels discussed above. This is particularly true for `diffuse_and_advect_velocities!`, which only reaches 62% of ``T_\text{peak}`` because each cell has more neighbours in 3D, causing cache thrashing and additional loads of the same data. The less than optimal performance of this kernel is not severe, as each timestep only requires this kernel once, while multiple iterations of the pressure kernels are required, making them dominant. The pressure kernels generalise better to 3D, even though they now only achieve about 90% of ``T_\text{peak}`` instead of exceeding it.
 
 ## Multiple GPUs
 
