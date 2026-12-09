@@ -97,11 +97,11 @@ The preconditioner $Q_P = 1 / \left((\omega_{x,0} + \omega_{x,1})/\Delta x^2 + (
 
 
 ### Multiple GPUs
-To extend the performance of the kernels seen above to multiple GPUs, the code uses [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl). On more than one GPU, the halo updates are overlapped with the computation of the inner cells using `@hide_communication` from ParallelStencil.jl (disable with `hide_comm=false`). The scaling is depicted below, measured on GH200, in reference to the single GPU performance. The weak scaling is good (still 93% of the single GPU efficiency with 16 GPUs, 88% without hiding communication), even though it has a slight overhead because of synchronisation.
+To extend the performance of the kernels seen above to multiple GPUs, the code uses [ImplicitGlobalGrid.jl](https://github.com/eth-cscs/ImplicitGlobalGrid.jl). On more than one GPU, the halo updates are overlapped with the computation of the inner cells using `@hide_communication` from ParallelStencil.jl (disable with `hide_comm=false`). The scaling is depicted below, measured on GH200, in reference to the single GPU performance. The weak scaling is good (still 94% of the single GPU efficiency with 16 GPUs, 92% without hiding communication), even though it has a slight overhead because of synchronisation.
 
 <img src="scripts/scaling/results/scaling.png" alt="Scaling results" width="600">
 
-The strong scaling is less good, with a 12.7× speedup and 80% efficiency on 16 GPUs (10.1× and 63% without hiding communication). With 16 GPUs each only works on a 4096x4096 grid, so communication becomes relatively more expensive than computation, which is where hiding it helps most.
+The strong scaling is less good, with an 11.4× speedup and 71% efficiency on 16 GPUs (10.0× and 62% without hiding communication). With 16 GPUs each only works on a 4096x4096 grid, so communication becomes relatively more expensive than computation, which is where hiding it helps most.
 
 ## AI usage
 As this is an educational project, we did not use AI for our code in general. However, it was used in the following aspects: 
