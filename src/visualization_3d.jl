@@ -1,113 +1,45 @@
 # visualization_3d.jl
-# Disclaimer: the geometry part of this file was written with the assistance of Claude
 
-# Fallback / Generic shape plotter
-function plot_geometry!(ax, geom)
-    # If a compound shape is used, plot each sub-shape recursively
-    if hasfield(typeof(geom), :shapes)
-        for s in geom.shapes
-            plot_geometry!(ax, s)
-        end
-    end
-end
+# 2D slices through the 3D fields
+# NaN where the geometry covers the slice, so it is drawn white
+mask_slice(A, mask) = ifelse.(mask, NaN, A)
+"""
+init_viz(xc, yc, zc, geometry)
 
-function plot_geometry!(ax, geom::Cylinder)
-    poly!(ax, Circle(Point2f(geom.center[1], geom.center[2]), geom.radius); color=:white)
-end
+Set up |V|, Ωz and P on the mid-depth x-y plane and |V| on the mid-height x-z plane.
+"""
+function init_viz(xc, yc, zc, geometry)
+    k, j = length(zc) ÷ 2 + 1, length(yc) ÷ 2 + 1
+    mask_xy = [is_covered(geometry, x, y, zc[k]) for x in xc, y in yc]
+    mask_xz = [is_covered(geometry, x, yc[j], z) for x in xc, z in zc]
 
-function plot_geometry!(ax, geom::Ellipse)
-    rx, ry = geom.radii
-    theta = deg2rad(geom.angle_deg)
-    # Generate points for a rotated ellipse outline
-    phi = range(0, 2π, length=100)
-    pts = [Point2f(geom.center[1] + rx * cos(p) * cos(theta) - ry * sin(p) * sin(theta),
-                   geom.center[2] + rx * cos(p) * sin(theta) + ry * sin(p) * cos(theta)) for p in phi]
-    poly!(ax, pts; color=:white)
-end
-
-function plot_geometry!(ax, geom::Rectangle)
-    w, h = geom.width, geom.height
-    cx, cy = geom.center
-    theta = deg2rad(geom.angle_deg)
-    
-    # Local unrotated corners
-    corners = [(-w/2, -h/2), (w/2, -h/2), (w/2, h/2), (-w/2, h/2)]
-    # Rotate and translate corners
-    pts = [Point2f(cx + x * cos(theta) - y * sin(theta),
-                   cy + x * sin(theta) + y * cos(theta)) for (x, y) in corners]
-    poly!(ax, pts; color=:white)
-end
-
-function plot_geometry!(ax, geom::Airfoil)
-    # Approximate or plot points along the NACA 0012 profile contour
-    chord = geom.chord
-    x_off, y_off = geom.center
-    theta = deg2rad(geom.angle_deg)
-    
-    nx_pts = 100
-    t_vals = range(0.0, 1.0, length=nx_pts)
-    upper_pts = Point2f[]
-    lower_pts = Point2f[]
-    
-    for t in t_vals
-        xc_coord = t # Normalized chord coordinate (0 to 1)
-        
-        yt_half = 0.5946 * (0.2969 * sqrt(max(xc_coord, 0.0)) - 
-                            0.1260 * xc_coord - 
-                            0.3516 * xc_coord^2 + 
-                            0.2843 * xc_coord^3 - 
-                            0.1036 * xc_coord^4) * chord
-        
-        # Physical local coordinates scaled by chord
-        xu, yu = t * chord, yt_half
-        xl, yl = t * chord, -yt_half
-        
-        # Rotate and translate upper surface
-        push!(upper_pts, Point2f(x_off + xu * cos(theta) - yu * sin(theta),
-                                 y_off + xu * sin(theta) + yu * cos(theta)))
-        
-        # Rotate and translate lower surface
-        push!(lower_pts, Point2f(x_off + xl * cos(theta) - yl * sin(theta),
-                                 y_off + xl * sin(theta) + yl * cos(theta)))
-    end
-    
-    full_profile = vcat(upper_pts, reverse(lower_pts))
-    poly!(ax, full_profile; color=:white)
-end
-
-function plot_geometry!(ax, geom::CompoundShape)
-    for shape in geom.shapes
-        plot_geometry!(ax, shape)
-    end
-end
-
-function init_viz(xc, yc, Vc, Ωz, P, geometry)
-    fig = Figure(size=(600, 900))
-    ax  = (Axis(fig[1, 1][1, 1]; aspect=DataAspect(), title="|V|"),
-           Axis(fig[2, 1][1, 1]; aspect=DataAspect(), title="Ωz"),
-           Axis(fig[3, 1][1, 1]; aspect=DataAspect(), title="P"))
-    plt = (heatmap!(ax[1], xc, yc, Vc; colormap=:turbo),
-           heatmap!(ax[2], xc, yc, Ωz; colormap=:vik, colorrange=(-10, 10)),
-           heatmap!(ax[3], xc, yc, P; colormap=:roma))
-           
-    for i in 1:3
-        plot_geometry!(ax[i], geometry)
-        Colorbar(fig[i, 1][1, 2], plt[i])
+    fig = Figure(size=(700, 1100))
+    titles = ("|V|, x-y", "Ωz, x-y", "P, x-y", "|V|, x-z")
+    ax = [Axis(fig[i, 1]; aspect=DataAspect(), title=titles[i]) for i in 1:4]
+    data = [Observable(zeros(length(xc), length(yc))) for _ in 1:3]
+    push!(data, Observable(zeros(length(xc), length(zc))))
+    hm = (heatmap!(ax[1], xc, yc, data[1]; colormap=:turbo, nan_color=:white),
+          heatmap!(ax[2], xc, yc, data[2]; colormap=:vik, colorrange=(-10, 10), nan_color=:white),
+          heatmap!(ax[3], xc, yc, data[3]; colormap=:roma, nan_color=:white),
+          heatmap!(ax[4], xc, zc, data[4]; colormap=:turbo, nan_color=:white))
+    for i in 1:4
+        Colorbar(fig[i, 2], hm[i])
     end
     display(fig)
     anim = VideoStream(fig)
-    return fig, plt, anim
+    return fig, (; data, hm, k, j, mask_xy, mask_xz), anim
 end
 
 @views function update_viz!(plt, anim, Vc, Ωz, P)
-    plt[1][3][] = Vc
-    plt[2][3][] = Ωz
-    plt[3][3][] = P
+    plt.data[1][] = mask_slice(Vc[:, :, plt.k], plt.mask_xy)
+    plt.data[2][] = mask_slice(Ωz[:, :, plt.k], plt.mask_xy)
+    plt.data[3][] = mask_slice(P[:, :, plt.k], plt.mask_xy)
+    plt.data[4][] = mask_slice(Vc[:, plt.j, :], plt.mask_xz)
     recordframe!(anim)
     return nothing
 end
 
-function save_viz(anim; filename="out/navier_stokes_2d.mp4")
+function save_viz(anim; filename="out/navier_stokes_3d.mp4")
     dir = dirname(filename)
     if !isempty(dir)
         mkpath(dir)
@@ -115,11 +47,58 @@ function save_viz(anim; filename="out/navier_stokes_2d.mp4")
     return save(filename, anim)
 end
 
-@views function compute_viz_fields!(Vc, Ωz, Vx, Vy, dx, dy)
-    uc = 0.5 .* (Vx[1:end-1, :] .+ Vx[2:end, :])   # (nx+2, ny+2), includes ghost cells
-    vc = 0.5 .* (Vy[:, 1:end-1] .+ Vy[:, 2:end])
-    @. Vc = sqrt(uc[2:end-1, 2:end-1]^2 + vc[2:end-1, 2:end-1]^2)
-    @. Ωz = (vc[3:end, 2:end-1] - vc[1:end-2, 2:end-1]) / (2dx) -
-            (uc[2:end-1, 3:end] - uc[2:end-1, 1:end-2]) / (2dy)
+@views function compute_velocity_centers!(Uc, Vcy, Wc, Vx, Vy, Vz)
+    @. Uc  = 0.5 * (Vx[2:end-2, 2:end-1, 2:end-1] + Vx[3:end-1, 2:end-1, 2:end-1])
+    @. Vcy = 0.5 * (Vy[2:end-1, 2:end-2, 2:end-1] + Vy[2:end-1, 3:end-1, 2:end-1])
+    @. Wc  = 0.5 * (Vz[2:end-1, 2:end-1, 2:end-2] + Vz[2:end-1, 2:end-1, 3:end-1])
+    return nothing
+end
+
+@views function compute_viz_fields!(Vc, Ωz, Vx, Vy, Vz, dx, dy)
+    uc = 0.5 .* (Vx[1:end-1, :, :] .+ Vx[2:end, :, :])   # cell centres, including ghost cells
+    vc = 0.5 .* (Vy[:, 1:end-1, :] .+ Vy[:, 2:end, :])
+    wc = 0.5 .* (Vz[:, :, 1:end-1] .+ Vz[:, :, 2:end])
+    @. Vc = sqrt(uc[2:end-1, 2:end-1, 2:end-1]^2 + vc[2:end-1, 2:end-1, 2:end-1]^2 + wc[2:end-1, 2:end-1, 2:end-1]^2)
+    @. Ωz = (vc[3:end, 2:end-1, 2:end-1] - vc[1:end-2, 2:end-1, 2:end-1]) / (2dx) -
+            (uc[2:end-1, 3:end, 2:end-1] - uc[2:end-1, 1:end-2, 2:end-1]) / (2dy)
+    return nothing
+end
+
+# ParaView output
+# One .vtr file with cell data and a .pvd file linking them as time series
+# Open `navier_stokes_3d.pvd` in ParaView
+
+"""
+    init_vtk(vtk_dir, xv, yv, zv, xc, yc, zc, geometry)
+
+Create the output directory and the time series. `xv, yv, zv` are the global cell vertices and
+`xc, yc, zc` the global cell centres. The `solid` mask is computed once from `geometry`.
+"""
+function init_vtk(vtk_dir, xv, yv, zv, xc, yc, zc, geometry)
+    mkpath(vtk_dir)
+    pvd   = paraview_collection(joinpath(vtk_dir, "navier_stokes_3d"))
+    solid = [is_covered(geometry, x, y, z) ? 1.0 : 0.0 for x in xc, y in yc, z in zc]
+    return (; pvd, dir=vtk_dir, xv=collect(xv), yv=collect(yv), zv=collect(zv), solid)
+end
+
+"""
+    update_vtk!(vtk, it, t, Vc, Ωz, P, Uc, Vcy, Wc)
+
+Write the global fields of time step `it` (time `t`) and add the file to the time series.
+`Uc, Vcy, Wc` are the velocity components in the cell centres.
+"""
+function update_vtk!(vtk, it, t, Vc, Ωz, P, Uc, Vcy, Wc)
+    V = zeros(3, size(Vc)...)       # vector field: components along the first dimension
+    V[1, :, :, :] .= Uc
+    V[2, :, :, :] .= Vcy
+    V[3, :, :, :] .= Wc
+    vtk_grid(joinpath(vtk.dir, @sprintf("fields_%06d", it)), vtk.xv, vtk.yv, vtk.zv) do f
+        vtk_cell_data(f, Vc, "Vc")
+        vtk_cell_data(f, Ωz, "Ωz")
+        vtk_cell_data(f, P, "P")
+        vtk_cell_data(f, V, "V")
+        vtk_cell_data(f, vtk.solid, "solid")
+        vtk.pvd[t] = f
+    end
     return nothing
 end

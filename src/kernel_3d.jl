@@ -184,7 +184,7 @@ end
     qz0 = (front && iz == 1) ? 0.0 :
         flux_1d(ωz[ix, iy, iz], Vz[gx, gy, gz], p_new(P, α, DP, ix, iy, iz-1), p_center, Δt, _dz)
     qz1 = (back && iz == nz) ? 0.0 :
-        flux_1d(ωz[ix, iy, iz+1], Vz[i, j, k+1], pc, p_new(P, α, DP, ix, iy, iz+1), Δt, _dz)
+        flux_1d(ωz[ix, iy, iz+1], Vz[gx, gy, gz+1], p_center, p_new(P, α, DP, ix, iy, iz+1), Δt, _dz)
     return (qx_1 - qx_0) * _dx + (qy_1 - qy_0) * _dy + (qz1 - qz0) * _dz
 end
 

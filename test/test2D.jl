@@ -198,7 +198,7 @@ end
 @testset "Reference tests" begin
     nx, ny = 32, 16
     Vc_test = NS.navier_stokes_2d(; nx=nx, ny=ny, nt=50, do_visu=false, do_save=false, init_mpi=false, finalize_mpi=false)
-    Vc_ref = load(joinpath(@__DIR__, "ref_NSEGPU_Vc.jld2"), "Vc_g")
+    Vc_ref = load(joinpath(@__DIR__, "ref_NSEGPU_Vc_2d.jld2"), "Vc_g")
     @test maximum(abs.(Vc_ref .- Vc_test)) < 1e-8
 end
 

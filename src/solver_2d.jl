@@ -4,7 +4,7 @@
     navier_stokes_2d(; nx=128, ny=64, nt=300, do_visu=true, do_save=true,
                      geometry=Cylinder(1.0, (-5.0, 0.05)), init_mpi=true, finalize_mpi=true,
                      nvis=20, visu_file="out/navier_stokes_2d.mp4", η=1e-3, f=1.0, probe=nothing,
-                     save_file="out/NSEGPU_Vc.jld2")
+                     save_file="out/NSEGPU_Vc_2d.jld2")
 
 Run the 2D channel flow around `geometry` for `nt` time steps.
 
@@ -22,7 +22,7 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
 """
 @views function navier_stokes_2d(;nx=128, ny=64, nt=300, do_visu=true, do_save=true, geometry=Cylinder(1.0, (-5., 0.05)),
             init_mpi=true, finalize_mpi=true, nvis=20, visu_file="out/navier_stokes_2d.mp4",
-            η=1e-3, f=1.0, probe=nothing, save_file="out/NSEGPU_Vc.jld2")
+            η=1e-3, f=1.0, probe=nothing, save_file="out/NSEGPU_Vc_2d.jld2")
                                   
     # physics
     lx   = 20.0     # domain length
