@@ -4,7 +4,7 @@
     navier_stokes_2d(; nx=128, ny=64, nt=300, do_visu=true, do_save=true,
                      geometry=Cylinder(1.0, (-5.0, 0.05)), init_mpi=true, finalize_mpi=true,
                      nvis=20, visu_file="out/navier_stokes_2d.mp4", η=1e-3, f=1.0, probe=nothing,
-                     save_file="out/NSEGPU_Vc_2d.jld2")
+                     save_file="out/NSEGPU_Vc_2d.jld2", hide_comm=true)
 
 Run the 2D channel flow around `geometry` for `nt` time steps.
 
@@ -17,12 +17,15 @@ final velocity magnitude `Vc_g` to `save_file`.
 With `probe = (ix, iy)` (single rank only), it records the velocities on the four faces of cell
 `(ix, iy)` in every time step. With `do_save`, both are written to `save_file` as well.
 
+With `hide_comm` (default), the halo updates overlap with the computation;
+it is always off on a single rank.
+
 Returns the global velocity magnitude on rank 0 and `nothing` on other ranks.
 The default cylinder sits slightly off the centreline to trigger vortex shedding.
 """
 @views function navier_stokes_2d(;nx=128, ny=64, nt=300, do_visu=true, do_save=true, geometry=Cylinder(1.0, (-5., 0.05)),
             init_mpi=true, finalize_mpi=true, nvis=20, visu_file="out/navier_stokes_2d.mp4",
-            η=1e-3, f=1.0, probe=nothing, save_file="out/NSEGPU_Vc_2d.jld2")
+            η=1e-3, f=1.0, probe=nothing, save_file="out/NSEGPU_Vc_2d.jld2", hide_comm=true)
                                   
     # physics
     lx   = 20.0     # domain length
@@ -42,6 +45,7 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
     dx = lx / nxg
     dy = ly / nyg
     niter = 50nxg
+    hide_comm = hide_comm && nprocs > 1   # nothing to hide on a single rank
     # array entries = local domain contains pysical boundary, left, right, bottom, top
     bnd = (coords[1] == 0, coords[1] == dims[1]-1, coords[2] == 0, coords[2] == dims[2]-1)
     # local coordinates
@@ -63,7 +67,6 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
     RP   = @zeros(nx, ny)     # continuity residual
     ZP   = @zeros(nx, ny)     # preconditioned residual
     ZP0  = @zeros(nx, ny)     # preconditioned residual history
-    QP   = @zeros(nx, ny)     # preconditioner
     θ̇    = @zeros(nx, ny)     # velocity divergence
 
     # water volume fractions of the faces, zero on the walls
@@ -77,10 +80,6 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
     bnd[3] && (ωy[:, 1]   .= 0.0)
     bnd[4] && (ωy[:, end] .= 0.0)
 
-    # preconditioner: 2 / Gershgorin row sum of the weighted Poisson operator, scaled by Δt in the iterations
-    # zero in the cells completely covered by the cylinder
-    @. QP = (ωx[1:end-1, :] + ωx[2:end, :]) / dx^2 + (ωy[:, 1:end-1] + ωy[:, 2:end]) / dy^2
-    @. QP = ifelse(QP > 0, inv(QP), 0.0)
     # initial guess: linear pressure profile
     @. P[2:end-1, 2:end-1] = Pin + (Pout - Pin) * (xc + lx / 2) / lx + 0 * yc'
     update_halo!(P)
@@ -118,13 +117,13 @@ The default cylinder sits slightly off the centreline to trigger vortex shedding
         # pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
         # Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
         # solved iteratively
-        P, P_new, DP, DP_new = solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, Vx, Vy, 
-                        Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm)
+        P, P_new, DP, DP_new = solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, ωx, ωy, Vx, Vy, θ̇, 
+                        Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, me, comm; hide_comm)
         
 
         # velocity correction step, zero velocity inside the cylinder
         # 𝑽_{𝑛+1} = 𝑽** − Δ𝑡 * ∇𝑃_{𝑛+1}
-        correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
+        correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd; hide_comm)
         
         t += Δt
         if probe !== nothing

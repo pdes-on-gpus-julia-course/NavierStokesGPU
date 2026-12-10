@@ -41,7 +41,6 @@ MPI.Init()
     RP   = @zeros(nx, ny)     # continuity residual
     ZP   = @zeros(nx, ny)     # preconditioned residual
     ZP0  = @zeros(nx, ny)     # preconditioned residual history
-    QP   = @zeros(nx, ny)     # preconditioner
     θ̇    = @zeros(nx, ny)     # velocity divergence
 
     # water volume fractions of the faces, zero on the walls
@@ -148,8 +147,6 @@ MPI.Init()
     ωy .= 1.0
     bnd[3] && (ωy[:, 1]   .= 0.0)
     bnd[4] && (ωy[:, end] .= 0.0)
-    @. QP = (ωx[1:end-1, :] + ωx[2:end, :]) / dx^2 + (ωy[:, 1:end-1] + ωy[:, 2:end]) / dy^2
-    @. QP = ifelse(QP > 0, inv(QP), 0.0)
 
     # empty domain
     P[2:end-1, 2:end-1] = [Pin + (Pout - Pin) * (xc[i] + lx / 2) / lx for i in 1:nx, j in 1:ny]
@@ -161,8 +158,8 @@ MPI.Init()
     β = 0.8
     εtol = 1e-10
     me, dims, nprocs, coords, comm= init_global_grid(nx+2, ny+2, 1; select_device=false, init_MPI=false)
-    P, P_new, DP, DP_new = NS.solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy,
-        Vx, Vy, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, 0, comm)
+    P, P_new, DP, DP_new = NS.solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, ωx, ωy,
+        Vx, Vy, θ̇, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, 0, comm)
 
     @test P ≈ P0 atol=1e-9
     @test maximum(abs, RP) < 1e-8
@@ -183,8 +180,8 @@ MPI.Init()
     for iy in 2:ny+2, ix in 2:nx+1
         Vy[ix, iy] = 0.05 * cos(2π * xc[ix-1] / lx) * cos(π * yv[iy-1] / ly)  # 0 on walls
     end
-    P, P_new, DP, DP_new = NS.solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy,
-        Vx, Vy, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, 0, comm)
+    P, P_new, DP, DP_new = NS.solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, ωx, ωy,
+        Vx, Vy, θ̇, Pin, Pout, Δt, dx, dy, nx, ny, niter, nchck, ndrel, εtol, bnd, 0, comm)
     @test maximum(abs, P .- P0) > 1e-3
     NS.correct_velocities!(Vx, Vy, P, ωx, ωy, Pin, Pout, Δt, dx, dy, nx, ny, bnd)
     @. man_flux_div = 

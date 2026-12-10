@@ -18,6 +18,7 @@ module D2
         @init_parallel_stencil(Threads, Float64, 2, inbounds=true)
     end
 
+    include("communication.jl")
     include("geometry_2d.jl")
     include("visualization_2d.jl")
     include("kernel_2d.jl")
@@ -38,6 +39,7 @@ module D3
         @init_parallel_stencil(Threads, Float64, 3, inbounds=true)
     end
 
+    include("communication.jl")
     include("geometry_3d.jl")
     include("visualization_3d.jl")
     include("kernel_3d.jl")

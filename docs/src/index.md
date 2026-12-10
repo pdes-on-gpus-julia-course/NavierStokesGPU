@@ -51,23 +51,23 @@ Pkg.instantiate()
 Run the default cylinder case:
 
 ```julia
-using NavierStokesGPU
+using NavierStokesGPU, NavierStokesGPU.D2
 navier_stokes_2d(nx=256, ny=128, nt=1000)
 ```
 
 Pick another obstacle with `geometry`:
 
 ```julia
-airfoil = NavierStokesGPU.Airfoil(4.0, 5.0, (-8.0, 0.0))
-NavierStokesGPU.navier_stokes_2d(geometry=airfoil)
+airfoil = Airfoil(4.0, 5.0, (-8.0, 0.0))
+navier_stokes_2d(geometry=airfoil)
 ```
 
 Or craft an arbitrary geometry composed of multiple basic shapes:
 
 ```julia
-ell = NavierStokesGPU.Ellipse((2.0, 0.8), 15.0, (-4.0, 1.0))
-rect = NavierStokesGPU.Rectangle(1.5, 3.0, -10.0, (-2.0, -2.0))
-scene = NavierStokesGPU.CompoundShape([ell, rect])
+ell = Ellipse((2.0, 0.8), 15.0, (-4.0, 1.0))
+rect = Rectangle(1.5, 3.0, -10.0, (-2.0, -2.0))
+scene = CompoundShape([ell, rect])
 ```
 
 The solver runs on a CUDA GPU by default. To run on the CPU instead, switch the backend once and restart Julia:
