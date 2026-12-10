@@ -8,7 +8,8 @@
 Manifest.toml
 *.jld2
 out/
-!ref_NSEGPU_Vc.jld2
+!ref_NSEGPU_Vc_2d.jld2
+!ref_NSEGPU_Vc_3d.jld2
 scripts/scaling/logs/
 docs/build/
 scripts/benchmark/logs/
