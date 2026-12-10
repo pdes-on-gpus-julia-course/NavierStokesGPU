@@ -55,11 +55,10 @@ MPI.Init()
 
     Δt = NS.compute_timestep(Vx, Vy, dx, dy, η, f, comm)
 
-    Δta = min(dx / 2.0, dy / 4.0) / 2.1
-    Δtd = 1 / (2η * (1 / dx^2 + 1 / dy^2) + 2.0 / dx + 4.0 / dy) / 1.05
+    Δtad = 1 / (2η * (1 / dx^2 + 1 / dy^2) + 2.0 / dx + 4.0 / dy) / 1.05
     Δtf = sqrt(min(dx, dy) / f) / 2.1
 
-    @test Δt ≈ min(Δta, Δtd, Δtf)
+    @test Δt ≈ min(Δtad, Δtf)
     @test Δt > 0.0
 
     # Boundary conditions

@@ -47,10 +47,9 @@ Diffusion and advection are done in one explicit step, so their limit uses the s
 function compute_timestep(Vx, Vy, dx, dy, η, f, comm)
     max_vx = MPI.Allreduce(AcceleratedKernels.mapreduce(abs, max, Vx), MPI.MAX, comm)
     max_vy = MPI.Allreduce(AcceleratedKernels.mapreduce(abs, max, Vy), MPI.MAX, comm)
-    Δta = min(dx / max_vx, dy / max_vy) / 2.1
-    Δtd = 1 / (2η * (1 / dx^2 + 1 / dy^2) + max_vx / dx + max_vy / dy) / 1.05
+    Δtad = 1 / (2η * (1 / dx^2 + 1 / dy^2) + max_vx / dx + max_vy / dy) / 1.05
     Δtf = sqrt(min(dx, dy) / f) / 2.1
-    return min(Δta, Δtd, Δtf)
+    return min(Δtad, Δtf)
 end
 
 # Integrated diffusion + upwind advection step:

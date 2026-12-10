@@ -56,15 +56,15 @@ end
     compute_timestep(Vx, Vy, Vz, dx, dy, dz, η, f, comm)
 
 Return the largest stable time step. Advection, diffusion and the driving force `f` each limit it.
+Diffusion and advection are done in one explicit step, so their limit uses the sum of both rates.
 """
 function compute_timestep(Vx, Vy, Vz, dx, dy, dz, η, f, comm)
     max_vx = MPI.Allreduce(AcceleratedKernels.mapreduce(abs, max, Vx), MPI.MAX, comm)
     max_vy = MPI.Allreduce(AcceleratedKernels.mapreduce(abs, max, Vy), MPI.MAX, comm)
     max_vz = MPI.Allreduce(AcceleratedKernels.mapreduce(abs, max, Vz), MPI.MAX, comm)
-    Δta = min(dx / max_vx, dy / max_vy, dz / max_vz) / 2.1
-    Δtd = 1 / (2η * (1 / dx^2 + 1 / dy^2 + 1 / dz^2) + max_vx / dx + max_vy / dy + max_vz / dz) / 1.05
+    Δtad = 1 / (2η * (1 / dx^2 + 1 / dy^2 + 1 / dz^2) + max_vx / dx + max_vy / dy + max_vz / dz) / 1.05
     Δtf = sqrt(min(dx, dy, dz) / f) / 2.1
-    return min(Δta, Δtd, Δtf)
+    return min(Δtad, Δtf)
 end
 
 # diffusion and upwind advection of one velocity component c from its neighbours (w, e, s, n, f, b)
