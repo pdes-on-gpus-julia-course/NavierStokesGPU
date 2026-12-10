@@ -20,7 +20,7 @@ With `probe = (ix, iy, iz)` (single rank only), it records the velocities on the
 Returns the global velocity magnitude on rank 0 and `nothing` on other ranks.
 The default cylinder sits slightly off the y-centreline to trigger vortex shedding.
 """
-@views function navier_stokes_3d(;nx=128, ny=64, nz=64, nt=300, do_visu=true, do_save=true, geometry=Cylinder(1.0, 2.5, (-5., 0.05, 0.0)),
+@views function navier_stokes_3d(;nx=128, ny=64, nz=64, nt=300, do_visu=true, do_save=true, geometry=Cylinder(1.0, 5.0, (-5., 0.05, 0.0)),
             init_mpi=true, finalize_mpi=true, nvis=20, visu_file="out/navier_stokes_3d.mp4",
             η=1e-3, f=1.0, probe=nothing, save_file="out/NSEGPU_Vc_3d.jld2", do_vtk=false, vtk_dir="out/vtk")
                                   
@@ -142,9 +142,8 @@ The default cylinder sits slightly off the y-centreline to trigger vortex sheddi
         # pressure Poisson equation, variational immersed boundary (Batty et al., 2007)
         # Δ𝑡*Δ𝑃_{𝑛+1} = ∇⋅𝑽**
         # solved iteratively
-        P, P_new, DP, DP_new = solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, QP, ωx, ωy, ωz, Vx, Vy, Vz,
+        P, P_new, DP, DP_new = solve_pressure!(P, P_new, β, DP, DP_new, RP, ZP, ZP0, ωx, ωy, ωz, Vx, Vy, Vz, θ̇,
                         Pin, Pout, Δt, dx, dy, dz, nx, ny, nz, niter, nchck, ndrel, εtol, bnd, me, comm)
-        
 
         # velocity correction step, zero velocity inside the cylinder
         # 𝑽_{𝑛+1} = 𝑽** − Δ𝑡 * ∇𝑃_{𝑛+1}
