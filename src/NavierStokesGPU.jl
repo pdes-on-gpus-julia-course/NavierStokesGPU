@@ -26,6 +26,7 @@ module D2
 end # module D2
 
 module D3
+    export navier_stokes_3d
     export Cylinder, Airfoil, Ellipsoid, Cuboid, CompoundShape
     using ParallelStencil
     using ParallelStencil.FiniteDifferences3D

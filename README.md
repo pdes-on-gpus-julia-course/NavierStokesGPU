@@ -29,7 +29,7 @@ Here are a few visualisations created with the module. These are simulations of 
 - **Boundary conditions:** No-slip walls at $y = \pm l_y / 2$, Dirichlet pressures at inlet and outlet, and zero normal velocity gradient before projection.
 
 ## Project structure
-- `src/`: Core module and solver routines.
+- `src/`: Core module and solver routines. `NavierStokesGPU.D2` holds the 2D solver, `NavierStokesGPU.D3` the 3D solver.
 - `scripts/`: Auxiliary scripts for visualisations, parameter sweeps, etc. 
 - `test/`: Verification tests
 - `Project.toml`: Julia package environment and dependencies.

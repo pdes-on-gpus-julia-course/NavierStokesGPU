@@ -3,6 +3,7 @@
 # (2.5 D behind the cylinder) grows or decays
 # usage: julia --project scripts/shedding.jl
 using NavierStokesGPU, JLD2, Printf
+using NavierStokesGPU.D2: navier_stokes_2d
 import MPI
 MPI.Init()   # several runs in one process: initialise MPI once here
 

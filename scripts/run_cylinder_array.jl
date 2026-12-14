@@ -2,7 +2,7 @@
 # a simple model of a porous medium. The middle column is shifted slightly to break the symmetry.
 # usage: julia --project scripts/run_cylinder_array.jl [nx ny nt nvis]
 using NavierStokesGPU
-const NS = NavierStokesGPU
+const NS = NavierStokesGPU.D2
 
 r = 0.5
 cylinders = NS.AbstractGeometry[]

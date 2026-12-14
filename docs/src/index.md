@@ -70,6 +70,15 @@ rect = Rectangle(1.5, 3.0, -10.0, (-2.0, -2.0))
 scene = CompoundShape([ell, rect])
 ```
 
+Run the 3D solver from `NavierStokesGPU.D3`:
+
+```julia
+using NavierStokesGPU, NavierStokesGPU.D3
+navier_stokes_3d(nx=128, ny=64, nz=64, nt=300)
+```
+
+`D2` and `D3` export the same shape names. Load only one of them, or write `D3.Cylinder`.
+
 The solver runs on a CUDA GPU by default. To run on the CPU instead, switch the backend once and restart Julia:
 
 ```julia

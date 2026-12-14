@@ -1,16 +1,17 @@
 # solver_3d.jl: time loop of the 3D Navier-Stokes solver
 
 """
-    navier_stokes_3d(; nx=128, ny=64, nz=32, nt=300, do_visu=true, do_save=true,
-                     geometry=Cylinder(1.0, 25, (-5.0, 0.05, 0.0)), init_mpi=true, finalize_mpi=true,
+    navier_stokes_3d(; nx=128, ny=64, nz=64, nt=300, do_visu=true, do_save=true,
+                     geometry=Cylinder(1.0, 5.0, (-5.0, 0.05, 0.0)), init_mpi=true, finalize_mpi=true,
                      nvis=20, visu_file="out/navier_stokes_3d.mp4", η=1e-3, f=1.0, probe=nothing,
-                     save_file="out/NSEGPU_Vc_3d.jld2")
+                     save_file="out/NSEGPU_Vc_3d.jld2", do_vtk=false, vtk_dir="out/vtk")
 
 Run the 3D channel flow around `geometry` for `nt` time steps.
 
 `nx`, `ny` and `nz` set the local grid size on each MPI rank. With `do_visu`, rank 0
 records a frame every `nvis` time steps and writes the animation to `visu_file`. With `do_save`, it writes the
-final velocity magnitude `Vc_g` to `save_file`.
+final velocity magnitude `Vc_g` to `save_file`. With `do_vtk`, rank 0 writes the fields every `nvis`
+time steps as VTK files to `vtk_dir`, for ParaView.
 
 `η` is the kinematic viscosity and `f` the driving pressure gradient.
 
