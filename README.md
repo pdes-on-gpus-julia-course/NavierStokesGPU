@@ -65,7 +65,9 @@ We ran the two verification tests of the [task description](docs/TaskDescription
 
 The growth rate changes sign between $Re = 59$ and $69$, which gives $Re_c \approx 66$ by linear interpolation. As our cylinder is confined (its diameter is not negligible in comparison with the tunnel width), this is above $Re_c \approx 47$ mentioned in the task.
 
-**Bernoulli effect.** `scripts/run_venturi.jl` introduces a throat that narrows the channel to 2/5 of its height, like a Venturi tube. Conservation of mass requires the flow to speed up there, as the same flux has to pass a smaller cross-section. Bernoulli's equation is $P + \frac{1}{2}|V|^2 = \text{const}$, which can be applied here to predict a lower pressure if the speed is higher. The change in the flow speeds $|V| \approx 5$ to $8$ predicts a pressure drop of $\frac{1}{2}(8^2 - 5^2) \approx 20$, which matches. Behind the throat, the flow separates from the widening walls and leaves as a jet, so the pressure does not recover.
+**Bernoulli effect.** 
+<video src="https://github.com/user-attachments/assets/56458371-d13c-4412-b96d-5114894486fe" controls muted width="100%"></video>
+`scripts/run_venturi.jl` introduces a throat that narrows the channel to 2/5 of its height, like a Venturi tube. Conservation of mass requires the flow to speed up there, as the same flux has to pass a smaller cross-section. Bernoulli's equation is $P + \frac{1}{2}|V|^2 = \text{const}$, which can be applied here to predict a lower pressure if the speed is higher. The change in the flow speeds $|V| \approx 5$ to $8$ predicts a pressure drop of $\frac{1}{2}(8^2 - 5^2) \approx 20$, which matches. Behind the throat, the flow separates from the widening walls and leaves as a jet, so the pressure does not recover.
 
 ## Performance
 
