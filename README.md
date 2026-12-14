@@ -47,8 +47,8 @@ Here are a few visualisations created with the module. These are simulations of 
 
 The solver runs on a CUDA GPU by default. Without an NVIDIA GPU, switch to the CPU once with `NavierStokesGPU.set_backend_cpu!()` and restart Julia. `set_backend_gpu!()` switches back to GPU. The choice is stored in `LocalPreferences.toml`.
 
-## Validation
-We ran the two verification tests of the [task description](docs/TaskDescription.pdf).
+## Validation and Experiments
+We ran the two verification tests of the [task description](docs/TaskDescription.pdf). In addition, we performed some experiments to investigate if the simulation reproduces expected behaviour.
 
 **Plane Poiseuille flow.** Without the cylinder, the flow converges to the analytical profile $V_x = \frac{f}{2\eta}\left(\frac{l_y^2}{4} - y^2\right)$. This is part of the test suite (`test/test2D.jl`).
 
@@ -64,6 +64,8 @@ We ran the two verification tests of the [task description](docs/TaskDescription
 | 0.014 | 93.2 | 6.3e-04 | 3.8e-01 | 5.3e-03 | grows |
 
 The growth rate changes sign between $Re = 59$ and $69$, which gives $Re_c \approx 66$ by linear interpolation. As our cylinder is confined (its diameter is not negligible in comparison with the tunnel width), this is above $Re_c \approx 47$ mentioned in the task.
+
+**Bernoulli effect.** `scripts/run_venturi.jl` introduces a throat that narrows the channel to 2/5 of its height, like a Venturi tube. Conservation of mass requires the flow to speed up there, as the same flux has to pass a smaller cross-section. Bernoulli's equation is $P + \frac{1}{2}|V|^2 = \text{const}$, which can be applied here to predict a lower pressure if the speed is higher. The change in the flow speeds $|V| \approx 5$ to $8$ predicts a pressure drop of $\frac{1}{2}(8^2 - 5^2) \approx 20$, which matches. Behind the throat, the flow separates from the widening walls and leaves as a jet, so the pressure does not recover.
 
 ## Performance
 

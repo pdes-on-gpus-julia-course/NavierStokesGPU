@@ -93,6 +93,11 @@ mpiexecjl -n 4 julia --project scripts/run.jl
 
 The solver writes its animation and results to `out/`.
 
+## Experiment: Bernoulli effect
+
+`scripts/run_venturi.jl` introduces a throat that narrows the channel to 2/5 of its height, like a Venturi tube. Conservation of mass requires the flow to speed up there, as the same flux has to pass a smaller cross-section. Bernoulli's equation is $P + \frac{1}{2}|V|^2 = \text{const}$, which can be applied here to predict a lower pressure if the speed is higher. The change in the flow speeds $|V| \approx 5$ to $8$ predicts a pressure drop of $\frac{1}{2}(8^2 - 5^2) \approx 20$, which matches. Behind the throat, the flow separates from the widening walls and leaves as a jet, so the pressure does not recover.
+
+
 ## Tests
 
 ```julia
