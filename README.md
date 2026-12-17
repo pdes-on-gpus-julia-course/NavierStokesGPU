@@ -3,7 +3,7 @@
 [![CI](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/CI.yml)
 [![Docs build](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/Docs.yml/badge.svg?branch=main)](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/Docs.yml)
 
-This repository provides a solver for the Navier Stokes Equations aimed at running on GPU. It is implemented in [Julia](https://julialang.org/).
+This repository provides a solver for the Navier Stokes Equations as they occur in a wind tunnel. It is aimed at running on GPU, but also support CPU. Both 2D and 3D problems can be simulated. The code is implemented in [Julia](https://julialang.org/).
 
 The documentation is also deployed to GitHub Pages and can be accessed here: [![Documentation](https://img.shields.io/badge/docs-dev-blue?logo=julia&logoColor=white)](https://pdes-on-gpus-julia-course.github.io/NavierStokesGPU/dev/)
 
