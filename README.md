@@ -7,6 +7,8 @@ This repository provides a solver for the Navier Stokes Equations as they occur 
 
 The documentation is also deployed to GitHub Pages and can be accessed here: [![Documentation](https://img.shields.io/badge/docs-dev-blue?logo=julia&logoColor=white)](https://pdes-on-gpus-julia-course.github.io/NavierStokesGPU/dev/)
 
+The solver is well optimised, with kernels achieving up to 106% of $T_\text{peak}$ effective memory throughput on a single GH200, while retaining 94% weak-scaling efficiency with 16 GPUs (see [Performance Results](#performance)).
+
 ## Example
 Here are a few visualisations created with the module. These are simulations of different geometries in a wind tunnel.
 
