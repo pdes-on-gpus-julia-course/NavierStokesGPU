@@ -3,9 +3,9 @@
 [![CI](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/CI.yml)
 [![Docs build](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/Docs.yml/badge.svg?branch=main)](https://github.com/pdes-on-gpus-julia-course/NavierStokesGPU/actions/workflows/Docs.yml)
 
-This repository provides a solver for the Navier Stokes Equations as they occur in a wind tunnel. It is aimed at running on GPU, but also support CPU. Both 2D and 3D problems can be simulated. The code is implemented in [Julia](https://julialang.org/).
+This repository provides a solver for the Navier Stokes Equations as they occur in a wind tunnel. It is aimed at running on GPU, but also supports CPU. Both 2D and 3D problems can be simulated. The code is implemented in [Julia](https://julialang.org/).
 
-The documentation is also deployed to GitHub Pages and can be accessed here: [![Documentation](https://img.shields.io/badge/docs-dev-blue?logo=julia&logoColor=white)](https://pdes-on-gpus-julia-course.github.io/NavierStokesGPU/dev/)
+The documentation is deployed to GitHub Pages and can be accessed here: [![Documentation](https://img.shields.io/badge/docs-dev-blue?logo=julia&logoColor=white)](https://pdes-on-gpus-julia-course.github.io/NavierStokesGPU/dev/)
 
 The solver is well optimised, with kernels achieving up to 106% of $T_\text{peak}$ effective memory throughput on a single GH200, while retaining 94% weak-scaling efficiency with 16 GPUs (see [Performance Results](#performance)).
 
@@ -58,7 +58,7 @@ We ran the two verification tests of the [task description](docs/TaskDescription
 
 **Plane Poiseuille flow.** Without any object immersed in the fluid of the 2D domain, the flow converges to the analytical profile $V_x = \frac{f}{2\eta}\left(\frac{l_y^2}{4} - y^2\right)$. This is part of the test suite (`test/test2D.jl`).
 
-**Square duct flow:**  Analogous to the 2D case, for an empty domain the 3D flow converges to the steady laminar profile of a square duct, given by the series solution of $\eta\,\Delta V_x = -f$ with no-slip on all four walls. The test compares the profile with the series solution on a $16\times16$ cross-section. This is part of the 3D test suite (`test/test3D.jl`).
+**Square duct flow:**  Analogous to the 2D case, for an empty domain the 3D flow converges to the steady laminar profile of a square duct, given by the series solution of $\eta \Delta V_x = -f$ with no-slip on all four solid walls. The test compares the profile with the series solution on a $16\times16$ cross-section. This is part of the 3D test suite (`test/test3D.jl`).
 
 **Shedding.** `scripts/shedding.jl` runs the cylinder ($\eta = 0.02$, 512x256 grid) for increasing pressure gradients $f$ and records $V_y$ in the wake, behind the cylinder. $Re$ is computed from the mean inlet velocity, and $\sigma$ is the growth rate of the oscillation amplitude $A$ between $t = 150$ and the end of the run.
 
@@ -104,13 +104,13 @@ Effective memory throughput $T_\text{eff}$ of each kernel on one GH200, on a 163
 </table>
 
 #### 2D
-Some optimizations are not visible when looking at the memory throughput alone. We performed kernel fusion to further decrease memory accesses, which was highly successful. Both `diffuse_velocities!` and `advect_velocities!` are by themselves well optimised with a high $T_\text{eff}$, but having both separate leads to unnecessary memory accesses. Both were fused into `diffuse_and_advect_velocities!` which takes as long as either baseline kernel alone, effectively halving the velocity update cost. Note that a slight change in the algorithm was necessary to allow this optimization to be performed.
+Some optimisations are not visible when looking at the memory throughput alone. We performed kernel fusion to further decrease memory accesses, which was highly successful. Both `diffuse_velocities!` and `advect_velocities!` are by themselves well optimised with a high $T_\text{eff}$, but having both separate leads to unnecessary memory accesses. Both were fused into `diffuse_and_advect_velocities!` which takes as long as either baseline kernel alone, effectively halving the velocity update cost. Note that a slight change in the algorithm was necessary to allow this optimisation to be performed.
 
 `set_boundary_cells!` only touches the boundary, so its time is limited by the kernel launch overhead, not by memory bandwidth.
 
 For solving the pressure equation, an iterative process, we improved performance by specialising kernels, as some arrays only have to be known for updates of the damping factor $\beta$, which is not done every iteration. By omitting these steps in normal iterations, `residual_fast!` manages to have lower runtime than `residual_and_step!` which does these additional updates.
 
-Another optimization is operating on the shifted pressure $\tilde{P} = P - \alpha\,DP$ rather than the pressure itself. This is possible by performing the shift at the end of each iteration. Compared to operating on the normal pressure, this avoids many threads having to perform the *same* local shift on their own cell and their four neighbours. It removes the need for halo updates on $DP$.
+Another optimisation is operating on the shifted pressure $\tilde{P} = P - \alpha\,DP$ rather than the pressure itself. This is possible by performing the shift at the end of each iteration. Compared to operating on the normal pressure, this avoids many threads having to perform the *same* local shift on their own cell and their four neighbours. It removes the need for halo updates on $DP$.
 
 The velocity part of the residual, $\nabla \cdot (\omega \mathbf{V})$, does not depend on the pressure and stays constant during the pressure solve. It is computed once per solve (function `divergence!`), meaning each subsequent kernel can then read this one array instead of both $V_x$ and $V_y$.
 
