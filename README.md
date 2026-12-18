@@ -10,7 +10,7 @@ The documentation is also deployed to GitHub Pages and can be accessed here: [![
 The solver is well optimised, with kernels achieving up to 106% of $T_\text{peak}$ effective memory throughput on a single GH200, while retaining 94% weak-scaling efficiency with 16 GPUs (see [Performance Results](#performance)).
 
 ## Example
-Here are a few visualisations created with the module. These are simulations of different geometries in a wind tunnel.
+Here are a few visualisations created with the module.
 
 <table>
   <tr>
@@ -24,10 +24,11 @@ Here are a few visualisations created with the module. These are simulations of 
 </table>
 
 ## Model & Method
+In principle, the module simulates the flows around objects of different geometries in a wind tunnel, defined by the following key components:
 
 - **Equations:** Incompressible momentum and mass conservation ($\rho = 1$) driven by a mean pressure gradient $f$ ($P_{\text{in}} - P_{\text{out}} = f l_x$).
 - **Time stepping:** Chorin's projection split into a viscous step, an advection step, and a face-fraction-weighted pressure Poisson projection enforcing $\nabla \cdot \mathbf{q} = 0$.
-- **Immersed cylinder:** Face fluid fractions $\omega_x, \omega_y \in [0, 1]$ weight the flux and pressure Poisson operator, with zero velocity on fully covered faces ($\omega = 0$).
+- **Immersed objects:** Face fluid fractions $\omega_x, \omega_y \in [0, 1]$ weight the flux and pressure Poisson operator, with zero velocity on fully covered faces ($\omega = 0$).
 - **Boundary conditions:** No-slip walls at $y = \pm l_y / 2$, Dirichlet pressures at inlet and outlet, and zero normal velocity gradient before projection.
 
 ## Project structure
