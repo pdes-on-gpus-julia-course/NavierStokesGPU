@@ -21,6 +21,9 @@ Here are a few visualisations created with the module.
     <td><video src="https://github.com/user-attachments/assets/73f272d7-7292-43c1-bc6c-171f0c0a83b9" controls muted width="100%"></video></td>
     <td><video src="https://github.com/user-attachments/assets/fb8be053-d620-4a07-86ae-bdc93ea90998" controls muted width="100%"></video></td>
   </tr>
+  <tr>
+    <td colspan="2"><video src="https://github.com/user-attachments/assets/e5d01456-ce1d-4ecf-a1fb-4d6fa420a70a" controls muted width="100%"><\video><\td>
+  </tr>
 </table>
 
 ## Model & Method
@@ -28,8 +31,8 @@ In principle, the module simulates the flows around objects of different geometr
 
 - **Equations:** Incompressible momentum and mass conservation ($\rho = 1$) driven by a mean pressure gradient $f$ ($P_{\text{in}} - P_{\text{out}} = f l_x$).
 - **Time stepping:** Chorin's projection split into a viscous step, an advection step, and a face-fraction-weighted pressure Poisson projection enforcing $\nabla \cdot \mathbf{q} = 0$.
-- **Immersed objects:** Face fluid fractions $\omega_x, \omega_y \in [0, 1]$ weight the flux and pressure Poisson operator, with zero velocity on fully covered faces ($\omega = 0$).
-- **Boundary conditions:** No-slip walls at $y = \pm l_y / 2$, Dirichlet pressures at inlet and outlet, and zero normal velocity gradient before projection.
+- **Immersed objects:** Face fluid fractions $\omega_x, \omega_y, \omega_z \in [0, 1]$ weight the flux and pressure Poisson operator, with zero velocity on fully covered faces ($\omega = 0$).
+- **Boundary conditions:** No-slip walls at $y = \pm l_y / 2, z = \pm l_z / 2$, Dirichlet pressures at inlet and outlet, and zero normal velocity gradient before projection.
 
 ## Project structure
 - `src/`: Core module and solver routines. `NavierStokesGPU.D2` holds the 2D solver, `NavierStokesGPU.D3` the 3D solver.
@@ -51,9 +54,11 @@ In principle, the module simulates the flows around objects of different geometr
 The solver runs on a CUDA GPU by default. Without an NVIDIA GPU, switch to the CPU once with `NavierStokesGPU.set_backend_cpu!()` and restart Julia. `set_backend_gpu!()` switches back to GPU. The choice is stored in `LocalPreferences.toml`.
 
 ## Validation and Experiments
-We ran the two verification tests of the [task description](docs/TaskDescription.pdf). In addition, we performed some experiments to investigate if the simulation reproduces expected behaviour.
+We ran the two verification tests of the [task description](docs/TaskDescription.pdf). In addition to the test suite, we performed some experiments to investigate if the simulation reproduces expected behaviour.
 
-**Plane Poiseuille flow.** Without the cylinder, the flow converges to the analytical profile $V_x = \frac{f}{2\eta}\left(\frac{l_y^2}{4} - y^2\right)$. This is part of the test suite (`test/test2D.jl`).
+**Plane Poiseuille flow.** Without any object immersed in the fluid of the 2D domain, the flow converges to the analytical profile $V_x = \frac{f}{2\eta}\left(\frac{l_y^2}{4} - y^2\right)$. This is part of the test suite (`test/test2D.jl`).
+
+**Square duct flow:**  Analogous to the 2D case, for an empty domain the 3D flow converges to the steady laminar profile of a square duct, given by the series solution of $\eta\,\Delta V_x = -f$ with no-slip on all four walls. The test compares the profile with the series solution on a $16\times16$ cross-section. This is part of the 3D test suite (`test/test3D.jl`).
 
 **Shedding.** `scripts/shedding.jl` runs the cylinder ($\eta = 0.02$, 512x256 grid) for increasing pressure gradients $f$ and records $V_y$ in the wake, behind the cylinder. $Re$ is computed from the mean inlet velocity, and $\sigma$ is the growth rate of the oscillation amplitude $A$ between $t = 150$ and the end of the run.
 
